@@ -24,7 +24,7 @@ jobs:
     # JPA와 Flyway 검증용 임시 PostgreSQL
     services:
       postgres:
-        image: postgres:15-alpine
+        image: postgres:17-alpine
         env:
           POSTGRES_DB: skuad_user_test
           POSTGRES_USER: postgres
