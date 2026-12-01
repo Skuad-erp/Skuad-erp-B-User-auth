@@ -2,23 +2,38 @@ spring:
   application:
     name: user-service
 
+  # .env 파일에서 환경설정 값 읽기
   config:
     import: "optional:file:./.env[.properties]"
 
+  # PostgreSQL 연결 설정
   datasource:
     url: ${DB_URL}
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
 
   jpa:
+    # DB 조회 범위를 서비스 계층에서 관리
     open-in-view: false
     hibernate:
+      # 테이블 자동 생성 없이 엔티티와 DB 구조 일치 여부 검증
       ddl-auto: validate
 
   flyway:
+    # 마이그레이션 이력이 없는 기존 스키마에 대한 자동 마이그레이션 방지
     baseline-on-migrate: false
+    # DB 스키마 삭제 기능 비활성화
     clean-disabled: true
 
+  # SQL 초기화는 Flyway로만 관리
   sql:
     init:
       mode: never
+
+# 초기 사용자 계정 생성 설정
+app:
+  initial-users:
+    # 자동 생성 여부 (기본값 false)
+    enabled: ${SEED_USER_ENABLED:false}
+    # 초기 사용자 공통 비밀번호 (신규 초기 계정 생성 시에만 필수)
+    password: ${SEED_USER_PASSWORD:}
