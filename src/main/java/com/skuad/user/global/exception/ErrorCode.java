@@ -29,9 +29,9 @@ public enum ErrorCode {
     // 반환값 검증 실패 또는 예상하지 못한 서버 오류
     INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류가 발생했습니다.");
 
-    // 각 항목의 HTTP 상태 저장
+    // 오류별 HTTP 상태
     private final HttpStatus status;
-    // 각 항목의 기본 안내 문구 저장
+    // 오류별 기본 안내 문구
     private final String message;
 
     // 생성자: 오류별 HTTP 상태와 기본 안내 문구 초기화

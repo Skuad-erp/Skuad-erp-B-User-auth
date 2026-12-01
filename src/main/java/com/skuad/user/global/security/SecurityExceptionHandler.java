@@ -26,12 +26,12 @@ import java.nio.charset.StandardCharsets;
 @RequiredArgsConstructor
 public class SecurityExceptionHandler implements AuthenticationEntryPoint, AccessDeniedHandler {
 
-    // 인증 정보가 없는 요청에 사용할 Bearer 인증 안내
+    // Bearer 인증 안내 (인증 정보가 없는 요청)
     public static final String BEARER_CHALLENGE = "Bearer";
-    // 유효하지 않은 Access 토큰 또는 무효화된 세션의 인증 안내
+    // Bearer 인증 오류 안내 (유효하지 않은 Access 토큰 또는 무효화된 세션)
     public static final String INVALID_TOKEN_CHALLENGE = BEARER_CHALLENGE + " error=\"invalid_token\"";
 
-    // CommonResponse를 JSON 응답으로 변환하는 Jackson 객체
+    // JSON 변환 도구: CommonResponse를 JSON 응답으로 변환
     private final ObjectMapper objectMapper;
 
     // 인증 실패의 401 응답과 토큰 미제공 또는 invalid_token에 따른 인증 헤더 반환

@@ -13,7 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 // 페이지 목록과 전체 목록의 JSON 구조, 전체 건수와 페이지 정보 검증
 class ListResponseTest {
 
-    // 전역 null 제외 설정에서의 목록 응답 필드 검증
+    // JSON 변환 도구 (전역 null 제외 설정에서 목록 응답 필드 검증)
     private final JsonMapper mapper = JsonMapper.builder()
             .changeDefaultPropertyInclusion(inclusion ->
                     inclusion.withValueInclusion(JsonInclude.Include.NON_NULL))

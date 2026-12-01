@@ -53,7 +53,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 class GlobalExceptionHandlerTest {
 
-    // HTTP 요청을 보내고 응답을 검증하는 테스트 도구
+    // HTTP 테스트 도구: 요청과 응답 검증에 사용
     @Autowired
     private MockMvc mockMvc;
 
