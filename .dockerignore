@@ -1,0 +1,22 @@
+# 이미지 빌드에 필요한 파일만 포함
+**
+!Dockerfile
+!.dockerignore
+!gradlew
+!build.gradle
+!settings.gradle
+!gradle/
+!gradle/wrapper/
+!gradle/wrapper/gradle-wrapper.jar
+!gradle/wrapper/gradle-wrapper.properties
+!src/
+!src/main/
+!src/main/java/
+!src/main/java/**
+!src/main/resources/
+!src/main/resources/application.yaml
+!src/main/resources/db/
+!src/main/resources/db/migration/
+!src/main/resources/db/migration/V1__create_users_and_refresh_tokens.sql
+!src/main/resources/seed/
+!src/main/resources/seed/users.csv
