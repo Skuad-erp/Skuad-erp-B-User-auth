@@ -20,7 +20,7 @@ import java.util.List;
 @Configuration
 public class SwaggerConfig {
 
-    // Swagger 태그의 기능 흐름순 표시. 새 태그는 흐름에 맞는 위치에 추가
+    // Swagger 태그 표시 순서 (새 태그는 기능 흐름에 맞는 위치에 추가)
     // 실제 API의 태그만 정렬하며, 목록에만 있는 태그를 문서에 추가하지 않음
     private static final List<String> TAG_ORDER = List.of();
 

@@ -22,9 +22,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class SwaggerConfigTest {
 
+    // HTTP 테스트 도구: 요청과 응답 검증에 사용
     @Autowired
     private MockMvc mockMvc;
 
+    // Swagger 설정: 태그 정렬 동작 검증에 사용
     @Autowired
     private SwaggerConfig swaggerConfig;
 

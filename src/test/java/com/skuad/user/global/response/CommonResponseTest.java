@@ -15,7 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 // 성공과 실패 공통 응답의 JSON 구조와 null 필드 유지 검증
 class CommonResponseTest {
 
-    // 전역 null 제외 설정에서도 공통 응답의 null 필드 유지 여부 검증
+    // JSON 변환 도구 (전역 null 제외 설정에서도 공통 응답의 null 필드 유지 검증)
     private final JsonMapper mapper = JsonMapper.builder()
             .changeDefaultPropertyInclusion(inclusion ->
                     inclusion.withValueInclusion(JsonInclude.Include.NON_NULL))

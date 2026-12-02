@@ -40,10 +40,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import(SecurityConfigTest.TestController.class)
 class SecurityConfigTest {
 
+    // HTTP 테스트 도구: 요청과 응답 검증에 사용
     @Autowired
     private MockMvc mockMvc;
 
-    // 내장 서버에서 실제 ERROR 디스패치를 발생시킬 테스트 포트
+    // 테스트 서버 포트 (실제 HTTP 요청으로 내부 오류 전달 검증)
     @Value("${local.server.port}")
     private int port;
 

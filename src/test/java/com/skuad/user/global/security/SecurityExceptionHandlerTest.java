@@ -17,11 +17,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 // Security 핸들러의 401과 403 응답, 인증 헤더와 내부 메시지 미노출 검증
 class SecurityExceptionHandlerTest {
 
-    // 전역 null 제외 설정에서도 공통 오류 필드가 유지되는지 검증하는 JSON 변환 도구
+    // JSON 변환 도구 (전역 null 제외 설정에서도 공통 오류 필드 유지 검증)
     private final JsonMapper objectMapper = JsonMapper.builder()
             .changeDefaultPropertyInclusion(inclusion ->
                     inclusion.withValueInclusion(JsonInclude.Include.NON_NULL))
             .build();
+    // 보안 오류 핸들러: 인증 실패와 권한 부족 응답 검증 대상
     private final SecurityExceptionHandler handler = new SecurityExceptionHandler(objectMapper);
 
     // 인증 정보 없는 요청의 기본 Bearer 안내와 401 공통 응답 검증
