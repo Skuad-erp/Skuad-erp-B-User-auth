@@ -4,9 +4,8 @@ SKUad ERP의 사용자와 인증 서비스 구성 및 실행 가이드
 
 ## 실행 준비
 
-- Docker Desktop 또는 Linux 컨테이너 실행이 가능한 Docker Engine
+- Docker Desktop 또는 Docker Engine (Linux 컨테이너 실행 환경)
 - 명령 실행 위치: 이 레포의 최상위 폴더
-- Docker 명령: Windows PowerShell과 macOS 터미널 공통
 - 환경설정: `.env.example`을 `.env`로 복사 후 아래 값 설정
 
 | 환경변수 | Docker 실행 설정                                             |
