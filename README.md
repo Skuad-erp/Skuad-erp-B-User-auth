@@ -13,13 +13,24 @@ SKUad ERP의 사용자와 인증 서비스 구성 및 실행 가이드
 | `DB_URL` | `jdbc:postgresql://skuad-user-db:5432/skuad_user`        |
 | `DB_USERNAME` | `postgres`                                               |
 | `DB_PASSWORD` | 아래 DB 컨테이너의 `YOUR_DB_PASSWORD`와 같은 비밀번호                  |
-| `SEED_USER_ENABLED` | 초기 사용자 계정 자동 생성 여부. `true` 시 생성, `false` 시 생략(기본값) |
+| `SEED_USER_ENABLED` | 초기 사용자 계정 자동 생성 여부. `true` 시 생성, `false` 시 생략(기본값)       |
 | `SEED_USER_PASSWORD` | 신규 초기 계정 생성 시 필수. 8~64자, 영문과 숫자 각각 1자 이상, UTF-8 72바이트 이하 |
+| `AUTH_ISSUER_URI` | `http://user-auth:8080`, 토큰 발급과 검증에 공통 적용                |
+| `AUTH_PRIVATE_KEY` | 2048비트 이상 RSA 개인키, PKCS#8 DER 형식의 Base64 인코딩 값           |
 
 - 초기 계정: ADMIN 포함 8명, `ACTIVE`, 비밀번호 변경 의무 없음
 - 재실행: 기존 계정 정보 유지, 누락 계정만 생성
 - 모든 초기 계정이 존재하면 초기 비밀번호 없이 재실행 가능
 - DB 주소: 컨테이너 실행 시 `skuad-user-db:5432`, 로컬 PostgreSQL에 직접 연결 시 `localhost:5432` 사용 (컨테이너의 `localhost`는 컨테이너 자신)
+
+- RSA 개인키 생성, 출력값을 `.env`의 `AUTH_PRIVATE_KEY`에 설정
+
+```shell
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 | openssl pkcs8 -topk8 -nocrypt -outform DER | openssl base64 -A
+```
+
+- 재기동과 이미지 갱신 시 동일한 개인키 유지
+- 공개키 조회: `GET /oauth2/jwks` (내부 접근, 인증 불필요)
 
 ## 로컬 이미지 빌드와 실행
 

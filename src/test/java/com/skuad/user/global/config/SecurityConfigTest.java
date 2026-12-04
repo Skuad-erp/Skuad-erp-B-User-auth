@@ -1,6 +1,7 @@
 package com.skuad.user.global.config;
 
 import com.skuad.user.global.response.CommonResponse;
+import com.skuad.user.support.JwtTestInitializer;
 import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -12,6 +13,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -19,10 +21,10 @@ import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
-import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.URI;
 import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -34,10 +36,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-// 실제 보안 체인의 공개 경로, 무상태 처리와 내장 서버의 오류 디스패치 검증
+// 헬스 체크와 Swagger 및 JWKS의 미인증 접근 허용, 무상태 처리와 내장 서버의 오류 디스패치 검증
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
 @Import(SecurityConfigTest.TestController.class)
+@ContextConfiguration(initializers = JwtTestInitializer.class)
 class SecurityConfigTest {
 
     // HTTP 테스트 도구: 요청과 응답 검증에 사용
@@ -58,7 +61,7 @@ class SecurityConfigTest {
                 .andExpect(jsonPath("$.success").doesNotExist());
     }
 
-    // Swagger 문서와 화면 및 리다이렉트 경로의 공개 접근 확인
+    // Swagger 문서와 화면의 미인증 접근 허용 확인
     @Test
     @DisplayName("Swagger 문서와 화면의 미인증 접근 허용")
     void Swagger_문서와_화면의_미인증_접근_허용() throws Exception {

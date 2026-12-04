@@ -1,12 +1,12 @@
 package com.skuad.user.global.exception;
 
-import com.skuad.user.global.response.CommonResponse;
 import com.skuad.user.global.config.SecurityConfig;
+import com.skuad.user.global.response.CommonResponse;
 import com.skuad.user.global.security.SecurityExceptionHandler;
-import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.Valid;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,7 +17,9 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -56,6 +58,10 @@ class GlobalExceptionHandlerTest {
     // HTTP 테스트 도구: 요청과 응답 검증에 사용
     @Autowired
     private MockMvc mockMvc;
+
+    // JWT 검증 대역: 인증된 MVC 요청의 예외 처리만 검증하기 위한 의존성
+    @MockitoBean
+    private JwtDecoder jwtDecoder;
 
     // === 1. 예외별 HTTP 응답 검증 ===
 

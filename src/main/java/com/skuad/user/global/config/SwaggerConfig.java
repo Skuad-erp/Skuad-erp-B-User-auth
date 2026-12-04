@@ -22,7 +22,7 @@ public class SwaggerConfig {
 
     // Swagger 태그 표시 순서 (새 태그는 기능 흐름에 맞는 위치에 추가)
     // 실제 API의 태그만 정렬하며, 목록에만 있는 태그를 문서에 추가하지 않음
-    private static final List<String> TAG_ORDER = List.of();
+    private static final List<String> TAG_ORDER = List.of("공개키");
 
     // 지정 태그의 기능 순서와 미지정 태그의 뒤쪽 배치
     @Bean

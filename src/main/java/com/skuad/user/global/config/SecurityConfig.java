@@ -4,6 +4,8 @@ import com.skuad.user.global.security.SecurityExceptionHandler;
 import jakarta.servlet.DispatcherType;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
+import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -33,7 +35,8 @@ public class SecurityConfig {
                 PathPatternRequestMatcher.pathPattern("/actuator/health"),
                 PathPatternRequestMatcher.pathPattern("/swagger-ui.html"),
                 PathPatternRequestMatcher.pathPattern("/swagger-ui/**"),
-                PathPatternRequestMatcher.pathPattern("/v3/api-docs/**")
+                PathPatternRequestMatcher.pathPattern("/v3/api-docs/**"),
+                PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/oauth2/jwks")
         );
     }
 
@@ -52,10 +55,16 @@ public class SecurityConfig {
                 .sessionManagement(session ->
                         session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 
-                // 기본 로그인 화면과 Basic 인증 대신 이후 구현할 토큰 인증 사용
+                // JWT 기반 인증을 위해 기본 로그인 방식과 로그아웃 기능 비활성화
                 .formLogin(form -> form.disable())
                 .httpBasic(basic -> basic.disable())
                 .logout(logout -> logout.disable())
+
+                // JWT 검증 필터에도 기존 공통 인증 및 권한 오류 응답 적용
+                .oauth2ResourceServer(oauth2 -> oauth2
+                        .jwt(Customizer.withDefaults()) // 	JWT 기반 Bearer 토큰 인증 활성화 및 등록된 JwtDecoder 활용
+                        .authenticationEntryPoint(exceptionHandler) // 인증 실패 시 기존 공통 401 오류 응답 적용
+                        .accessDeniedHandler(exceptionHandler))     // 	권한 부족 시 기존 공통 403 오류 응답 적용
 
                 // 서버 내부 오류 전달만 허용해 원래 오류가 401로 바뀌는 상황 방지
                 .authorizeHttpRequests(auth -> auth

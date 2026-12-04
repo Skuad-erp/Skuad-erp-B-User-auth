@@ -1,5 +1,6 @@
 package com.skuad.user.global.config;
 
+import com.skuad.user.support.JwtTestInitializer;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.tags.Tag;
 import org.junit.jupiter.api.DisplayName;
@@ -7,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.ArrayList;
@@ -17,9 +19,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-// 실제 API 문서의 Bearer 보안 스킴과 태그 정렬 및 태그 없는 문서 생성 검증
+// 실제 API 문서의 Bearer 보안 스킴과 공개키 경로 및 태그 정렬 검증
 @SpringBootTest
 @AutoConfigureMockMvc
+@ContextConfiguration(initializers = JwtTestInitializer.class)
 class SwaggerConfigTest {
 
     // HTTP 테스트 도구: 요청과 응답 검증에 사용
@@ -30,18 +33,19 @@ class SwaggerConfigTest {
     @Autowired
     private SwaggerConfig swaggerConfig;
 
-    // 업무 API와 태그 없이 생성한 기본 문서의 미인증 200 응답과 인증 방식 확인
+    // 공개키 경로가 포함된 문서의 미인증 200 응답과 인증 방식 확인
     @Test
-    @DisplayName("업무 API 없는 문서의 200 응답과 Bearer 보안 스킴")
-    void 업무_API_없는_문서의_200_응답과_Bearer_보안_스킴() throws Exception {
+    @DisplayName("공개키 문서의 200 응답과 Bearer 보안 스킴")
+    void 공개키_문서의_200_응답과_Bearer_보안_스킴() throws Exception {
         mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.openapi").exists())
                 .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.type").value("http"))
                 .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.scheme").value("bearer"))
                 .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.bearerFormat").value("JWT"))
-                .andExpect(jsonPath("$.paths").isEmpty())
-                .andExpect(jsonPath("$.tags").doesNotExist())
+                .andExpect(jsonPath("$.paths['/oauth2/jwks'].get").exists())
+                .andExpect(jsonPath("$.paths['/oauth2/jwks'].get.security").doesNotExist())
+                .andExpect(jsonPath("$.tags[0].name").value("공개키"))
                 .andExpect(jsonPath("$.security").doesNotExist())
                 .andExpect(jsonPath("$.success").doesNotExist());
     }
