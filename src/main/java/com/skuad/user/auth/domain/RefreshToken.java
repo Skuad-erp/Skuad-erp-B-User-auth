@@ -40,7 +40,7 @@ public class RefreshToken {
     @Column(name = "token_hash", nullable = false, unique = true, length = 64)
     private String tokenHash;
 
-    // 세션 만료 시각: 최초 로그인 시각 + 유효기간 (기본 12시간, 재발급 시 연장 없음)
+    // 세션 만료 시각: 최초 로그인 시각 + Refresh 토큰 유효기간 (재발급 시 연장 없음)
     @Column(name = "expires_at", nullable = false)
     private Instant expiresAt;
 

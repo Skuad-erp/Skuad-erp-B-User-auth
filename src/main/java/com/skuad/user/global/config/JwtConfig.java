@@ -118,7 +118,7 @@ public class JwtConfig {
         // UserJwtValidator가 iat 존재 여부를 검사할 때, 자동 추가된 값 때문에 필수 클레임 누락을 발견하지 못할 수 있음
 
 
-        // 표준 검증기와 사용자 정의 검증기 연결
+        // 기본 JWT 검증기와 사용자 정의 검증기(Access 토큰의 필수 클레임과 값 검증) 연결
         decoder.setJwtValidator(
                 // DelegatingOAuth2TokenValidator: 여러 JWT 검증기를 하나로 묶어서 사용할 수 있도록 제공하는 클래스
                 new DelegatingOAuth2TokenValidator<>(
@@ -126,7 +126,7 @@ public class JwtConfig {
                         JwtValidators.createDefaultWithIssuer(
                                 properties.issuer() // AUTH_ISSUER_URI(http://user-auth:8080)
                         ),
-                        // 기본 검증 규칙 외에 사용자가 정의한 JWT 규칙을 검사하는 객체
+                        // 사용자 정의 검증기: 기본 검증 규칙 외에 Access 토큰의 필수 클레임과 값 검증
                         new UserJwtValidator()
                 )
         );
