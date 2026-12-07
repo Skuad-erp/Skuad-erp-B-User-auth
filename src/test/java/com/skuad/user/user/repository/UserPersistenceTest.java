@@ -80,8 +80,8 @@ class UserPersistenceTest {
 
     // 직접 SQL로 정의되지 않은 역할을 저장할 때 CHECK 제약 위반
     @Test
-    @DisplayName("정의되지 않은 사용자 역할 저장 거부")
-    void 정의되지_않은_사용자_역할_저장_거부() {
+    @DisplayName("정의되지 않은 역할 저장 거부")
+    void 정의되지_않은_역할_저장_거부() {
         Long id = entityManager.persistAndFlush(user("HQ001", "부장")).getId();
 
         // DB 메시지 언어와 무관한 SQLState 23514로 CHECK 제약 위반 확인

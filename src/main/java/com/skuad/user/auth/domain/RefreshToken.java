@@ -16,7 +16,7 @@ import lombok.NoArgsConstructor;
 
 import java.time.Instant;
 
-// 로그인 세션별 Refresh 토큰 해시와 고정 만료 시각을 저장하는 엔티티
+// Refresh 토큰 엔티티 (로그인 세션별 토큰 해시, 고정 만료 시각)
 @Entity
 @Table(name = "refresh_tokens")
 @Getter

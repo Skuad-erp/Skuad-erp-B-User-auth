@@ -8,7 +8,7 @@ import java.security.KeyPairGenerator;
 import java.util.Base64;
 import java.util.Map;
 
-// 실제 환경의 개인키를 읽지 않는 테스트용 RSA 서명 설정
+// 테스트용 RSA 서명 설정 (실제 환경의 개인키 미사용)
 public class JwtTestInitializer implements ApplicationContextInitializer<ConfigurableApplicationContext> {
 
     // 테스트 개인키: 테스트 실행 중 생성하며 파일과 로그에 미기록
