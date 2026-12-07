@@ -2,7 +2,7 @@ package com.skuad.user.global.exception;
 
 import org.springframework.http.HttpStatus;
 
-// 공통 API 오류별 HTTP 상태와 기본 안내 문구를 정의한 Enum
+// 공통 API 오류 Enum (HTTP 상태, 기본 안내 문구)
 public enum ErrorCode {
 
     // 요청 값의 검증 조건 위반
@@ -25,6 +25,12 @@ public enum ErrorCode {
 
     // 인증된 사용자의 접근 권한 부족
     AUTH_ACCESS_DENIED(HttpStatus.FORBIDDEN, "접근 권한이 없습니다."),
+
+    // 사번 없음 또는 비밀번호 불일치의 동일한 로그인 실패 안내
+    AUTH_LOGIN_FAILED(HttpStatus.UNAUTHORIZED, "사번 또는 비밀번호가 일치하지 않습니다."),
+
+    // 비밀번호가 일치하지만 사용이 정지된 계정의 인증 거부
+    AUTH_ACCOUNT_SUSPENDED(HttpStatus.FORBIDDEN, "비활성 계정입니다. 관리자에게 문의해 주세요."),
 
     // 반환값 검증 실패 또는 예상하지 못한 서버 오류
     INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류가 발생했습니다.");

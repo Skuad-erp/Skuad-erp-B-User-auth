@@ -80,8 +80,7 @@ public class InitialUserInitializationService {
                 }
 
                 // ADMIN과 본사 매니저 및 직원은 본사 소속으로 구분
-                boolean headquarters = role == UserRole.ADMIN
-                        || role == UserRole.HQ_MANAGER || role == UserRole.HQ_STAFF;
+                boolean headquarters = role.getTenancyType().equals("HQ");
 
                 // 사번 형식과 중복, 필드 길이, 계정 상태
                 // 역할에 따른 소속 유형과 소속 코드 및 사번 일치 여부 검증
@@ -91,7 +90,7 @@ public class InitialUserInitializationService {
                         || name.isBlank() || name.length() > 30
                         || position.length() > 20
                         || !fields[6].equals("ACTIVE")
-                        || !tenancyType.equals(headquarters ? "HQ" : "BRANCH")
+                        || !tenancyType.equals(role.getTenancyType())
                         || tenancyCode.length() > 20
                         || (headquarters ? !tenancyCode.equals("HQ") : !tenancyCode.matches("WH-BR-[0-9]+"))
                         || (role == UserRole.ADMIN ? !employeeNumber.equals("ADMIN") : employeeNumber.equals("ADMIN"))

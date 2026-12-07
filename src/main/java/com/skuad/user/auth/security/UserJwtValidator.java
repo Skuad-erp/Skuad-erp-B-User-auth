@@ -10,7 +10,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import java.util.Arrays;
 import java.util.Set;
 
-// (JWT 서명 검증 후) Payload에 포함된 클레임이 프로젝트에서 정의한 Access 토큰의 규칙을 충족하는지 검사
+// 사용자 정의 검증기: JWT 서명 검증 후 Payload의 클레임이 Access 토큰 규칙을 충족하는지 검사
 public class UserJwtValidator implements OAuth2TokenValidator<Jwt> {
 
     // Access 토큰에 허용하는 계정 상태 (정지 계정 제외)
@@ -39,7 +39,7 @@ public class UserJwtValidator implements OAuth2TokenValidator<Jwt> {
                 && text(claims.get("sub"), 32)
                 && text(claims.get("name"), 30)
 
-                // role(사용자 역할): 문자열, UserRole Enum에 정의
+                // role(역할): 문자열, UserRole Enum에 정의
                 && role instanceof String
                 && Arrays.stream(UserRole.values()).anyMatch(value -> value.name().equals(role))
 
@@ -60,13 +60,13 @@ public class UserJwtValidator implements OAuth2TokenValidator<Jwt> {
 
         // 필수 클레임 검증 통과 시 역할과 소속 정보의 일관성 추가 검증
         if (valid) {
-            // role(사용자 역할): BRANCH_로 시작하면 지점 role, 그 외에는 본사 role
-            boolean branch = ((String) role).startsWith("BRANCH_");
+            // role 클레임을 UserRole Enum으로 변환하여 해당 역할의 소속 유형 조회
+            String tenancyType = UserRole.valueOf((String) role).getTenancyType();
 
             // tenancy_type(소속 유형): 지점 role은 BRANCH, 본사 role은 HQ
             // tenancy_code(소속 코드): 본사 role은 HQ
-            valid = (branch ? "BRANCH" : "HQ").equals(claims.get("tenancy_type"))
-                    && (branch || "HQ".equals(claims.get("tenancy_code")));
+            valid = tenancyType.equals(claims.get("tenancy_type"))
+                    && (tenancyType.equals("BRANCH") || "HQ".equals(claims.get("tenancy_code")));
         }
         // 모든 검증 통과 시 성공 결과, 실패 시 공통 인증 오류 반환
         return valid ? OAuth2TokenValidatorResult.success() : OAuth2TokenValidatorResult.failure(INVALID);

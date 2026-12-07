@@ -31,6 +31,8 @@ openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 | openssl pkcs8 -to
 
 - 재기동과 이미지 갱신 시 동일한 개인키 유지
 - 공개키 조회: `GET /oauth2/jwks` (내부 접근, 인증 불필요)
+- Refresh 토큰 유효기간: 12시간, 재발급에 따른 연장 없음
+- 개인 로컬 개발용 변경: `.env`에 `REFRESH_TOKEN_TTL=30d` 설정
 
 ## 로컬 이미지 빌드와 실행
 

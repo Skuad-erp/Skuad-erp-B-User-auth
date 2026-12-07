@@ -65,7 +65,7 @@ class AccessTokenServiceTest {
     @BeforeEach
     void setUp() throws Exception {
         JwtConfig config = new JwtConfig();
-        properties = new JwtProperties(ISSUER, JwtTestInitializer.generatePrivateKey());
+        properties = new JwtProperties(ISSUER, JwtTestInitializer.generatePrivateKey(), null);
         rsaKey = config.rsaKey(properties);
         encoder = config.jwtEncoder(rsaKey);
         decoder = config.jwtDecoder(rsaKey, properties);
@@ -82,7 +82,8 @@ class AccessTokenServiceTest {
     @Test
     @DisplayName("사용자 클레임과 RS256 서명 및 30분 유효기간")
     void 사용자_클레임과_RS256_서명_및_30분_유효기간() {
-        Jwt jwt = decoder.decode(service.issue(user(UserRole.BRANCH_STAFF, UserStatus.ACTIVE), 1024L));
+        Jwt issued = service.issue(user(UserRole.BRANCH_STAFF, UserStatus.ACTIVE), 1024L);
+        Jwt jwt = decoder.decode(issued.getTokenValue());
 
         assertThat(jwt.getHeaders())
                 .containsEntry("alg", "RS256")
@@ -99,14 +100,31 @@ class AccessTokenServiceTest {
         ));
         assertThat(jwt.getIssuedAt()).isEqualTo(issuedAt);
         assertThat(jwt.getExpiresAt()).isEqualTo(issuedAt.plusSeconds(1800));
+        assertThat(issued.getExpiresAt()).isEqualTo(jwt.getExpiresAt());
         assertThat(jwt.hasClaim("client_id")).isFalse();
+    }
+
+    // 초 미만 값이 있는 Clock에서도 응답 만료 시각과 실제 JWT의 exp 일치
+    @Test
+    @DisplayName("초 미만 발급 시각의 응답과 JWT 만료 시각 일치")
+    void 초_미만_발급_시각의_응답과_JWT_만료_시각_일치() {
+        AccessTokenService preciseService = new AccessTokenService(
+                encoder,
+                rsaKey,
+                Clock.fixed(issuedAt.plusNanos(123456789), ZoneOffset.UTC),
+                properties
+        );
+        Jwt issued = preciseService.issue(user(UserRole.BRANCH_STAFF, UserStatus.ACTIVE), 1024L);
+
+        assertThat(issued.getExpiresAt()).isEqualTo(decoder.decode(issued.getTokenValue()).getExpiresAt());
     }
 
     // 본사 역할의 소속 유형 계산과 PENDING 토큰 발급 허용 확인
     @Test
     @DisplayName("본사 소속 유형과 PENDING 토큰 발급")
     void 본사_소속_유형과_PENDING_토큰_발급() {
-        Jwt jwt = decoder.decode(service.issue(user(UserRole.HQ_STAFF, UserStatus.PENDING), 1L));
+        Jwt issued = service.issue(user(UserRole.HQ_STAFF, UserStatus.PENDING), 1L);
+        Jwt jwt = decoder.decode(issued.getTokenValue());
 
         assertThat(jwt.getClaimAsString("tenancy_type")).isEqualTo("HQ");
         assertThat(jwt.getClaimAsString("status")).isEqualTo("PENDING");
@@ -161,7 +179,7 @@ class AccessTokenServiceTest {
         assertThatThrownBy(() -> decoder.decode(sign(claims))).isInstanceOf(JwtException.class);
 
         RSAKey otherKey = new JwtConfig().rsaKey(
-                new JwtProperties(ISSUER, JwtTestInitializer.generatePrivateKey())
+                new JwtProperties(ISSUER, JwtTestInitializer.generatePrivateKey(), null)
         );
         AccessTokenService otherService = new AccessTokenService(
                 new JwtConfig().jwtEncoder(otherKey),
@@ -169,7 +187,7 @@ class AccessTokenServiceTest {
                 Clock.systemUTC(),
                 properties
         );
-        String otherToken = otherService.issue(user(UserRole.BRANCH_STAFF, UserStatus.ACTIVE), 1L);
+        String otherToken = otherService.issue(user(UserRole.BRANCH_STAFF, UserStatus.ACTIVE), 1L).getTokenValue();
         assertThatThrownBy(() -> decoder.decode(otherToken))
                 .isInstanceOf(JwtException.class);
     }
@@ -179,10 +197,10 @@ class AccessTokenServiceTest {
     @DisplayName("동일 키의 식별자 유지와 잘못된 키 설정의 거부")
     void 동일_키의_식별자_유지와_잘못된_키_설정의_거부() throws Exception {
         String key = JwtTestInitializer.generatePrivateKey();
-        JwtProperties sameKey = new JwtProperties(ISSUER, key);
+        JwtProperties sameKey = new JwtProperties(ISSUER, key, null);
         assertThat(new JwtConfig().rsaKey(sameKey).getKeyID())
                 .isEqualTo(new JwtConfig().rsaKey(sameKey).getKeyID());
-        assertThatThrownBy(() -> new JwtConfig().rsaKey(new JwtProperties(ISSUER, "invalid-key")))
+        assertThatThrownBy(() -> new JwtConfig().rsaKey(new JwtProperties(ISSUER, "invalid-key", null)))
                 .isInstanceOf(Exception.class);
     }
 
@@ -193,11 +211,11 @@ class AccessTokenServiceTest {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
         generator.initialize(1024);
         String shortKey = Base64.getEncoder().encodeToString(generator.generateKeyPair().getPrivate().getEncoded());
-        assertThatThrownBy(() -> new JwtConfig().rsaKey(new JwtProperties(ISSUER, shortKey)))
+        assertThatThrownBy(() -> new JwtConfig().rsaKey(new JwtProperties(ISSUER, shortKey, null)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("RSA 서명 키는 2048비트 이상이어야 합니다.");
 
-        String token = service.issue(user(UserRole.BRANCH_STAFF, UserStatus.ACTIVE), 1024L);
+        String token = service.issue(user(UserRole.BRANCH_STAFF, UserStatus.ACTIVE), 1024L).getTokenValue();
         JWTClaimsSet claims = SignedJWT.parse(token).getJWTClaimsSet();
         SignedJWT otherAlgorithm = new SignedJWT(new JWSHeader(JWSAlgorithm.RS512), claims);
         otherAlgorithm.sign(new RSASSASigner(rsaKey));
@@ -207,7 +225,7 @@ class AccessTokenServiceTest {
     // 클레임 변형 테스트의 정상 기준값 생성
     private Map<String, Object> validClaims() {
         return new LinkedHashMap<>(decoder.decode(
-                service.issue(user(UserRole.BRANCH_STAFF, UserStatus.ACTIVE), 1024L)
+                service.issue(user(UserRole.BRANCH_STAFF, UserStatus.ACTIVE), 1024L).getTokenValue()
         ).getClaims());
     }
 

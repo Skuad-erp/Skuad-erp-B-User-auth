@@ -36,6 +36,8 @@ app:
     issuer: ${AUTH_ISSUER_URI}
     # PKCS#8 DER 형식의 Base64 인코딩 값
     private-key: ${AUTH_PRIVATE_KEY}
+    # Refresh 토큰 유효기간: 12시간 (개인 로컬 개발에서만 변경)
+    refresh-token-ttl: ${REFRESH_TOKEN_TTL:}
 
   # 초기 사용자 계정 생성 설정
   initial-users:

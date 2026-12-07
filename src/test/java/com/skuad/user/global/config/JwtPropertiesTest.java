@@ -4,6 +4,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.context.properties.bind.validation.BindValidationException;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -61,6 +62,37 @@ class JwtPropertiesTest {
             assertThat(context).hasFailed();
             assertThat(context.getStartupFailure()).hasRootCauseInstanceOf(BindValidationException.class);
         });
+    }
+
+    // 유효기간 미설정과 빈 값의 12시간 적용, 개인 로컬 개발용 변경값 반영 확인
+    @ParameterizedTest
+    @CsvSource({"ABSENT, 12", "'', 12", "24h, 24", "30d, 720"})
+    @DisplayName("Refresh 토큰 유효기간 12시간 적용과 개인 로컬 개발용 변경")
+    void Refresh_토큰_유효기간_12시간_적용과_개인_로컬_개발용_변경(String value, long hours) {
+        var runner = contextRunner.withPropertyValues(
+                "app.auth.issuer=http://user-auth:8080",
+                "app.auth.private-key=test-private-key"
+        );
+        if (!value.equals("ABSENT")) {
+            runner = runner.withPropertyValues("app.auth.refresh-token-ttl=" + value);
+        }
+        runner.run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context.getBean(JwtProperties.class).refreshTokenTtl())
+                    .isEqualTo(java.time.Duration.ofHours(hours));
+        });
+    }
+
+    // 만료된 세션을 만드는 값과 Duration으로 변환할 수 없는 설정의 기동 실패
+    @ParameterizedTest
+    @ValueSource(strings = {"0h", "-1h", "invalid"})
+    @DisplayName("잘못된 Refresh 토큰 유효기간의 시작 실패")
+    void 잘못된_Refresh_토큰_유효기간의_시작_실패(String value) {
+        contextRunner.withPropertyValues(
+                "app.auth.issuer=http://user-auth:8080",
+                "app.auth.private-key=test-private-key",
+                "app.auth.refresh-token-ttl=" + value
+        ).run(context -> assertThat(context).hasFailed());
     }
 
     // 실제 애플리케이션과 동일한 ConfigurationProperties 등록 방식 적용

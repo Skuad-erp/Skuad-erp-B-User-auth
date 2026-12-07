@@ -2,6 +2,7 @@ package com.skuad.user.global.response;
 
 import com.skuad.user.global.exception.ErrorResponse;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import io.swagger.v3.oas.annotations.media.Schema;
 
 // API 응답 공통 형식
 // success로 요청 성공 여부를 표시하고, 처리 결과는 data에, 오류 정보는 error에 담는 구조
@@ -13,7 +14,17 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 // success: 요청 성공 여부
 // data: 성공 시 반환할 데이터
 // error: 실패 시 반환할 오류 정보
-public record CommonResponse<T>(boolean success, T data, ErrorResponse error) {
+@Schema(requiredProperties = {"success", "data", "error"})
+public record CommonResponse<T>(
+        @Schema(description = "요청 성공 여부")
+        boolean success,
+
+        @Schema(description = "성공 데이터, 실패하거나 반환 데이터가 없으면 null")
+        T data,
+
+        @Schema(description = "오류 정보, 성공하면 null")
+        ErrorResponse error
+) {
 
     // 성공 응답 (data 포함)
     // 요청 처리 결과를 data에 담은 성공 응답 생성

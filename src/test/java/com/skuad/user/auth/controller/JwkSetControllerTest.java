@@ -55,7 +55,7 @@ class JwkSetControllerTest {
                 .getContentAsString();
         var key = JWKSet.parse(body).getKeys().get(0);
         assertThat(key.isPrivate()).isFalse();
-        String token = accessTokenService.issue(user(), 1024L);
+        String token = accessTokenService.issue(user(), 1024L).getTokenValue();
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withPublicKey(key.toRSAKey().toRSAPublicKey()).build();
         assertThat(decoder.decode(token).getSubject()).isEqualTo("BR002");
     }
@@ -64,7 +64,7 @@ class JwkSetControllerTest {
     @Test
     @DisplayName("실제 Bearer 토큰의 보호 경로 인증")
     void 실제_Bearer_토큰의_보호_경로_인증() throws Exception {
-        String token = accessTokenService.issue(user(), 1024L);
+        String token = accessTokenService.issue(user(), 1024L).getTokenValue();
         mockMvc.perform(get("/api/not-implemented").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isNotFound())
                 .andExpect(header().doesNotExist(HttpHeaders.WWW_AUTHENTICATE));

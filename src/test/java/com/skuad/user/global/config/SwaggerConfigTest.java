@@ -45,9 +45,70 @@ class SwaggerConfigTest {
                 .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.bearerFormat").value("JWT"))
                 .andExpect(jsonPath("$.paths['/oauth2/jwks'].get").exists())
                 .andExpect(jsonPath("$.paths['/oauth2/jwks'].get.security").doesNotExist())
-                .andExpect(jsonPath("$.tags[0].name").value("공개키"))
+                .andExpect(jsonPath("$.tags[0].name").value("인증"))
+                .andExpect(jsonPath("$.tags[1].name").value("공개키"))
                 .andExpect(jsonPath("$.security").doesNotExist())
                 .andExpect(jsonPath("$.success").doesNotExist());
+    }
+
+    // 로그인 요청의 필수값과 길이, 공개 접근 및 실제 인증 응답의 스키마와 예시 확인
+    @Test
+    @DisplayName("로그인 요청과 성공 및 오류 명세")
+    void 로그인_요청과_성공_및_오류_명세() throws Exception {
+        String login = "$.paths['/api/auth/login'].post";
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(login + ".security").doesNotExist())
+                .andExpect(jsonPath(login + ".responses['200'].content['application/json'].example.success").value(true))
+                .andExpect(jsonPath(login + ".responses['200'].content['application/json'].schema").exists())
+                .andExpect(jsonPath(login + ".responses['400'].description").exists())
+                .andExpect(jsonPath(login + ".responses['401'].headers['WWW-Authenticate']").exists())
+                .andExpect(jsonPath(login + ".responses['403'].description").exists())
+                .andExpect(jsonPath("$.components.schemas.LoginRequest.required").value(
+                        org.hamcrest.Matchers.hasItems("employeeNumber", "password")
+                ))
+                .andExpect(jsonPath("$.components.schemas.LoginRequest.properties.employeeNumber.maxLength").value(32))
+                .andExpect(jsonPath("$.components.schemas.LoginRequest.properties.employeeNumber.minLength").value(1))
+                .andExpect(jsonPath("$.components.schemas.LoginRequest.properties.password.maxLength").value(64))
+                .andExpect(jsonPath("$.components.schemas.LoginRequest.properties.password.format").value("password"))
+                .andExpect(jsonPath(login + ".responses['400'].content['application/json'].schema").exists())
+                .andExpect(jsonPath(login + ".responses['401'].content['application/json'].schema").exists())
+                .andExpect(jsonPath(login + ".responses['403'].content['application/json'].schema").exists())
+                .andExpect(jsonPath(
+                        login + ".responses['400'].content['application/json'].examples.VALIDATION_ERROR.value.error.code"
+                ).value("VALIDATION_ERROR"))
+                .andExpect(jsonPath(
+                        login + ".responses['400'].content['application/json'].examples.REQUEST_INVALID_FORMAT.value.error.code"
+                ).value("REQUEST_INVALID_FORMAT"));
+    }
+
+    // 필드 존재 여부와 null 허용을 구분하고 성공 및 오류 응답의 공통 구조 확인
+    @Test
+    @DisplayName("인증 응답의 필수 필드와 null 허용")
+    void 인증_응답의_필수_필드와_null_허용() throws Exception {
+        String schemas = "$.components.schemas";
+        String common = schemas + ".CommonResponseAuthResponse";
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(schemas + ".AuthResponse.required").value(org.hamcrest.Matchers.hasItems(
+                        "tokenType", "accessToken", "accessTokenExpiresAt", "refreshToken", "refreshTokenExpiresAt", "user"
+                )))
+                .andExpect(jsonPath(schemas + ".UserInfo.required").value(org.hamcrest.Matchers.hasItems(
+                        "employeeNumber", "name", "role", "tenancyType", "tenancyCode", "status", "passwordChangeRequired"
+                )))
+                .andExpect(jsonPath(common + ".required").value(
+                        org.hamcrest.Matchers.hasItems("success", "data", "error")
+                ))
+                .andExpect(jsonPath(schemas + ".ErrorResponse.required").value(
+                        org.hamcrest.Matchers.hasItems("code", "message", "details")
+                ))
+                .andExpect(jsonPath(common + ".properties.data.anyOf[0]['$ref']")
+                        .value("#/components/schemas/AuthResponse"))
+                .andExpect(jsonPath(common + ".properties.data.anyOf[1].type").value("null"))
+                .andExpect(jsonPath(common + ".properties.error.anyOf[0]['$ref']")
+                        .value("#/components/schemas/ErrorResponse"))
+                .andExpect(jsonPath(common + ".properties.error.anyOf[1].type").value("null"))
+                .andExpect(jsonPath(schemas + ".ErrorResponse.properties.details.type").doesNotExist());
     }
 
     // 정렬 기준에 없는 테스트용 태그 사이의 기존 순서 유지 확인
