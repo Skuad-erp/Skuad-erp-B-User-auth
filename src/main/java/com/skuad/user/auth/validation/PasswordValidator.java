@@ -22,7 +22,7 @@ public class PasswordValidator implements ConstraintValidator<ValidPassword, Str
     public boolean isValid(String value, ConstraintValidatorContext context) {
         String message = null;
 
-        // 필수값 검사 (null, 빈 문자열, 공백으로만 구성된 문자열 허용 X)
+        // 필수값 검사 (빈 값 금지: null, 빈 문자열, 공백으로만 구성된 문자열)
         if (value == null || value.isBlank()) {
             message = "비밀번호를 입력해 주세요.";
 

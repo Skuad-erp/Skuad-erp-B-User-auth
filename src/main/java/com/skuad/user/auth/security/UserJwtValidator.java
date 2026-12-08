@@ -34,8 +34,8 @@ public class UserJwtValidator implements OAuth2TokenValidator<Jwt> {
                 // client_id 클레임(백엔드 서비스 토큰): 존재 X
                 !claims.containsKey("client_id")
 
-                // sub(사번): 비어 있지 않은 문자열, 최대 32자
-                // name(이름): 비어 있지 않은 문자열, 최대 30자
+                // sub(사번): 문자열, 빈 값 금지, 최대 32자
+                // name(이름): 문자열, 빈 값 금지, 최대 30자
                 && text(claims.get("sub"), 32)
                 && text(claims.get("name"), 30)
 
@@ -43,7 +43,7 @@ public class UserJwtValidator implements OAuth2TokenValidator<Jwt> {
                 && role instanceof String
                 && Arrays.stream(UserRole.values()).anyMatch(value -> value.name().equals(role))
 
-                // tenancy_code(소속 코드): 비어 있지 않은 문자열, 최대 20자
+                // tenancy_code(소속 코드): 문자열, 빈 값 금지, 최대 20자
                 && text(claims.get("tenancy_code"), 20)
 
                 // status(계정 상태): 문자열 변환 결과가 PENDING 또는 ACTIVE
