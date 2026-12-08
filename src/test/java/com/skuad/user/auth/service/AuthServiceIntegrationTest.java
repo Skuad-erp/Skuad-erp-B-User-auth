@@ -424,8 +424,8 @@ class AuthServiceIntegrationTest {
 
     // 두 변경 요청의 사용자 조회 시작을 맞춘 뒤 실제 DB 락으로 순서대로 처리
     @Test
-    @DisplayName("동시 비밀번호 변경 한 건 성공과 현재 비밀번호 재검사")
-    void 동시_비밀번호_변경_한_건_성공과_현재_비밀번호_재검사() throws Exception {
+    @DisplayName("동시 비밀번호 변경 한 건 성공과 이전 세션 거부")
+    void 동시_비밀번호_변경_한_건_성공과_이전_세션_거부() throws Exception {
         AuthResponse login = authService.login(new LoginRequest("BR901", "Example123!"));
         long sid = jwtDecoder.decode(login.accessToken()).<Number>getClaim("sid").longValue();
         CountDownLatch requestsStarted = new CountDownLatch(2);
@@ -445,7 +445,7 @@ class AuthServiceIntegrationTest {
             var second = executor.submit(() -> passwordChangeResult(sid));
             var results = List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS));
             assertThat(results.stream().filter(AuthResponse.class::isInstance).count()).isEqualTo(1);
-            assertThat(results).contains(ErrorCode.AUTH_CURRENT_PASSWORD_MISMATCH);
+            assertThat(results).contains(ErrorCode.AUTH_ACCESS_TOKEN_INVALID);
             assertThat(jdbcTemplate.queryForObject(
                     "SELECT count(*) FROM refresh_tokens WHERE user_id = ?", Long.class, user.getId()
             )).isEqualTo(1);

@@ -133,7 +133,7 @@ public class AuthService {
         String hash = refreshTokenGenerator.hash(request.refreshToken());
 
         // Refresh 토큰 해시로 세션 ID와 사용자 ID 조회 (일치하는 해시가 없으면 재발급 거부)
-        // 엔티티 조회 X, 식별자만 조회(Projection): 사용자 락 획득 (행 잠금) 전의 Refresh 토큰이 영속성 컨텍스트에 등록되는 것 방지, 단순 확인만 수행
+        // 식별자만 조회(Projection): 락 획득 전에 RefreshToken 엔티티가 영속성 컨텍스트에 등록되는 것을 방지
         var reference = refreshTokenRepository.findReferenceByTokenHash(hash)
                 .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_REFRESH_TOKEN_INVALID));
 
@@ -220,27 +220,28 @@ public class AuthService {
         User user = userRepository.findByEmployeeNumberForUpdate(employeeNumber)
                 .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_ACCESS_TOKEN_INVALID));
 
-        // 처리 중 재확인한 정지 계정은 비밀번호 변경 거부
-        if (user.getStatus() == UserStatus.SUSPENDED) {
-            throw new BusinessException(ErrorCode.AUTH_ACCOUNT_SUSPENDED);
-        }
-
-        // 입력한 현재 비밀번호와 DB에 저장된 비밀번호 해시 비교, 불일치 시 변경 거부
-        // 앞 요청의 트랜잭션 종료 후 락 획득 (행 잠금), 갱신된 비밀번호 해시로 검증
-        if (!passwordEncoder.matches(request.currentPassword(), user.getPasswordHash())) {
-            throw new BusinessException(ErrorCode.AUTH_CURRENT_PASSWORD_MISMATCH);
-        }
-
-        // 락 획득 (행 잠금) 후 세션 ID와 사용자 ID로 현재 로그인 세션 조회 (소유자와 만료 여부 확인)
+        // 락 획득 (행 잠금) 후 세션 ID와 사용자 ID로 현재 로그인 세션 조회
+        // 세션 존재 여부와 소유자 확인, 삭제되었거나 다른 사용자의 세션이면 변경 거부
         RefreshToken session = refreshTokenRepository.findByIdAndUser_Id(sessionId, user.getId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_ACCESS_TOKEN_INVALID));
 
-        // 현재 시각이 세션 만료 시각 이상이면 비밀번호 변경 거부
+
+        // 세션 만료 여부 검사, 현재 시각이 세션 만료 시각 이상이면 변경 거부
         if (!clock.instant().isBefore(session.getExpiresAt())) {
             throw new BusinessException(ErrorCode.AUTH_ACCESS_TOKEN_INVALID);
         }
 
-        // 새 비밀번호와 기존 비밀번호 해시 비교, 같으면 변경 거부
+        // 유효한 세션이 남아 있어도 정지 계정은 비밀번호 변경 거부
+        if (user.getStatus() == UserStatus.SUSPENDED) {
+            throw new BusinessException(ErrorCode.AUTH_ACCOUNT_SUSPENDED);
+        }
+
+        // 세션과 계정 상태 검증 완료 후 현재 비밀번호와 DB에 저장된 비밀번호 해시 비교, 불일치 시 변경 거부
+        if (!passwordEncoder.matches(request.currentPassword(), user.getPasswordHash())) {
+            throw new BusinessException(ErrorCode.AUTH_CURRENT_PASSWORD_MISMATCH);
+        }
+
+        // 새 비밀번호와 DB에 저장된 비밀번호 해시의 일치 여부 검사 (현재 비밀번호 재사용 방지)
         if (passwordEncoder.matches(request.newPassword(), user.getPasswordHash())) {
             throw new BusinessException(ErrorCode.AUTH_PASSWORD_SAME_AS_CURRENT);
         }
