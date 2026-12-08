@@ -16,7 +16,7 @@ import lombok.NoArgsConstructor;
 
 import java.time.Instant;
 
-// 로그인 세션별 리프레시 토큰 해시와 고정 만료 시각을 저장하는 엔티티
+// Refresh 토큰 엔티티 (로그인 세션별 토큰 해시, 고정 만료 시각)
 @Entity
 @Table(name = "refresh_tokens")
 @Getter
@@ -25,7 +25,7 @@ import java.time.Instant;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class RefreshToken {
 
-    // JWT의 sid로 사용하는 로그인 세션 식별자
+    // Access 토큰의 sid로 사용하는 로그인 세션 식별자
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -35,12 +35,12 @@ public class RefreshToken {
     @JoinColumn(name = "user_id", nullable = false)
     private User user;
 
-    // 리프레시 토큰 해시: 원문 대신 SHA-256 해시로 저장 (64자리 16진수)
-    // 토큰 회전(Refresh Token Rotation - RTR): 재발급 시 새 리프레시 토큰 발급과 저장된 해시 교체
+    // Refresh 토큰 해시: 원문 대신 SHA-256 해시로 저장 (64자리 16진수)
+    // 토큰 회전(Refresh Token Rotation - RTR): 재발급 시 새 Refresh 토큰 발급과 저장된 해시 교체
     @Column(name = "token_hash", nullable = false, unique = true, length = 64)
     private String tokenHash;
 
-    // 세션 만료 시각: 최초 로그인 시각 + 유효기간 (기본 12시간, 재발급 시 연장 없음)
+    // 세션 만료 시각: 최초 로그인 시각 + Refresh 토큰 유효기간 (재발급 시 연장 없음)
     @Column(name = "expires_at", nullable = false)
     private Instant expiresAt;
 
@@ -48,7 +48,13 @@ public class RefreshToken {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
-    // 생성자: 사용자와 리프레시 토큰 해시, 만료 시각과 생성 시각을 전달받아 로그인 세션 생성
+    // 재발급한 Refresh 토큰 해시 반영 (세션 식별자와 생성 및 만료 시각 유지)
+    // Dirty Checking: JPA 변경 감지로 DB에 반영
+    public void changeTokenHash(String tokenHash) {
+        this.tokenHash = tokenHash;
+    }
+
+    // 생성자: 사용자와 Refresh 토큰 해시, 만료 시각과 생성 시각을 전달받아 로그인 세션 생성
     public RefreshToken(
             User user,
             String tokenHash,

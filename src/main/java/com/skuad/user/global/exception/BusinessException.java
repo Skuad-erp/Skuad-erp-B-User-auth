@@ -1,6 +1,6 @@
 package com.skuad.user.global.exception;
 
-// 서비스에서 예상한 오류의 코드, 안내 문구와 추가 정보를 전달하는 예외
+// 서비스 예외 (예상한 오류의 코드, 안내 문구, 추가 정보)
 public class BusinessException extends RuntimeException {
 
     // 오류 코드: HTTP 상태와 기본 안내 제공

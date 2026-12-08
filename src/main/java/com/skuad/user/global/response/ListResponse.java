@@ -4,7 +4,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.util.List;
 
-// 목록 항목과 전체 건수, 페이지 목록의 전체 페이지 수를 담는 공통 응답
+// 공통 목록 응답 (목록 항목, 전체 건수, 페이지 목록의 전체 페이지 수)
 // 전역 제외 설정과 관계없이 빈 배열과 전체 건수, 전체 페이지 수 0 유지
 @JsonInclude(JsonInclude.Include.ALWAYS)
 public record ListResponse<T>(

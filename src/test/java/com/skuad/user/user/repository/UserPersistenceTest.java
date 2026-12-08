@@ -80,8 +80,8 @@ class UserPersistenceTest {
 
     // 직접 SQL로 정의되지 않은 역할을 저장할 때 CHECK 제약 위반
     @Test
-    @DisplayName("정의되지 않은 사용자 역할 저장 거부")
-    void 정의되지_않은_사용자_역할_저장_거부() {
+    @DisplayName("정의되지 않은 역할 저장 거부")
+    void 정의되지_않은_역할_저장_거부() {
         Long id = entityManager.persistAndFlush(user("HQ001", "부장")).getId();
 
         // DB 메시지 언어와 무관한 SQLState 23514로 CHECK 제약 위반 확인
@@ -157,7 +157,7 @@ class UserPersistenceTest {
         assertThat(found.getCreatedAt()).isEqualTo(CREATED_AT);
     }
 
-    // 같은 사용자의 서로 다른 리프레시 토큰 해시를 가진 세션 두 개 저장과 재조회
+    // 같은 사용자의 서로 다른 Refresh 토큰 해시를 가진 세션 두 개 저장과 재조회
     @Test
     @DisplayName("같은 사용자의 여러 로그인 세션 저장")
     void 같은_사용자의_여러_로그인_세션_저장() {
@@ -176,10 +176,10 @@ class UserPersistenceTest {
         assertThat(second.getTokenHash()).isEqualTo("b".repeat(64));
     }
 
-    // 서로 다른 사용자라도 같은 리프레시 토큰 해시의 세션 저장 시 UNIQUE 제약 위반
+    // 서로 다른 사용자라도 같은 Refresh 토큰 해시의 세션 저장 시 UNIQUE 제약 위반
     @Test
-    @DisplayName("리프레시 토큰 해시 중복 저장 거부")
-    void 리프레시_토큰_해시_중복_저장_거부() {
+    @DisplayName("Refresh 토큰 해시 중복 저장 거부")
+    void Refresh_토큰_해시_중복_저장_거부() {
         User firstUser = entityManager.persist(user("HQ001", "부장"));
         User secondUser = entityManager.persist(user("HQ002", "과장"));
         entityManager.persistAndFlush(session(firstUser, "a".repeat(64)));
@@ -236,7 +236,7 @@ class UserPersistenceTest {
         );
     }
 
-    // 전달한 사용자와 리프레시 토큰 해시로 테스트 세션 생성
+    // 전달한 사용자와 Refresh 토큰 해시로 테스트 세션 생성
     private static RefreshToken session(User user, String tokenHash) {
         return new RefreshToken(user, tokenHash, CREATED_AT.plusSeconds(60), CREATED_AT);
     }

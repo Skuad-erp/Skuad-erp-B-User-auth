@@ -30,8 +30,16 @@ spring:
     init:
       mode: never
 
-# 초기 사용자 계정 생성 설정
 app:
+  auth:
+    # Access 토큰과 백엔드 서비스 토큰의 공통 발급자
+    issuer: ${AUTH_ISSUER_URI}
+    # PKCS#8 DER 형식의 Base64 인코딩 값
+    private-key: ${AUTH_PRIVATE_KEY}
+    # Refresh 토큰 유효기간: 12시간 (개인 로컬 개발에서만 변경)
+    refresh-token-ttl: ${REFRESH_TOKEN_TTL:}
+
+  # 초기 사용자 계정 생성 설정
   initial-users:
     # 자동 생성 여부 (기본값 false)
     enabled: ${SEED_USER_ENABLED:false}

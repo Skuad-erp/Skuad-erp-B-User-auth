@@ -1,6 +1,7 @@
 package com.skuad.user.global.exception;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import io.swagger.v3.oas.annotations.media.Schema;
 
 // API 오류 응답 공통 형식
 // 공통 실패 응답의 error에 포함할 오류 코드, 안내 문구와 상세 정보
@@ -12,7 +13,17 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 // code: 클라이언트가 오류를 구분할 때 사용하는 ErrorCode 상수 이름
 // message: 사용자에게 표시할 오류 안내 문구
 // details: 필드별 검증 오류 등 추가 정보, 미제공 시 null
-public record ErrorResponse(String code, String message, Object details) {
+@Schema(requiredProperties = {"code", "message", "details"})
+public record ErrorResponse(
+        @Schema(description = "오류 유형 식별 코드", example = "VALIDATION_ERROR")
+        String code,
+
+        @Schema(description = "사용자에게 표시할 오류 메시지")
+        String message,
+
+        @Schema(description = "필드별 오류 등 추가 정보, 없으면 null")
+        Object details
+) {
 
     // 오류 응답 (기본 message, details는 null)
     // 기본 안내 문구를 사용하고 상세 정보를 비운 오류 응답 생성

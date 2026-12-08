@@ -14,7 +14,7 @@ import lombok.NoArgsConstructor;
 
 import java.time.Instant;
 
-// 사번, 역할, 소속과 비밀번호 변경 의무를 저장하는 사용자 계정 엔티티
+// 사용자 계정 엔티티 (사번, 역할, 소속과 비밀번호 변경 의무)
 @Entity
 @Table(name = "users")
 @Getter
@@ -96,5 +96,22 @@ public class User {
         this.status = status;
         this.passwordChangeRequired = passwordChangeRequired;
         this.createdAt = createdAt;
+    }
+
+    // 비밀번호와 상태 확인을 마친 로그인 시각 반영
+    public void recordLogin(Instant loggedInAt) {
+        this.lastLoginAt = loggedInAt;
+    }
+
+    // 비밀번호 해시와 변경 시각 갱신, 변경 의무 해제 및 PENDING의 ACTIVE 전환
+    public void changePassword(String passwordHash, Instant changedAt) {
+        this.passwordHash = passwordHash;
+        this.passwordChangedAt = changedAt;
+
+        this.passwordChangeRequired = false;
+
+        if (this.status == UserStatus.PENDING) {
+            this.status = UserStatus.ACTIVE;
+        }
     }
 }

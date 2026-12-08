@@ -1,5 +1,6 @@
 package com.skuad.user.global.config;
 
+import com.skuad.user.support.JwtTestInitializer;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.tags.Tag;
 import org.junit.jupiter.api.DisplayName;
@@ -7,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.ArrayList;
@@ -17,9 +19,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-// 실제 API 문서의 Bearer 보안 스킴과 태그 정렬 및 태그 없는 문서 생성 검증
+// 실제 API 문서의 Bearer 보안 스킴과 공개키 경로 및 태그 정렬 검증
 @SpringBootTest
 @AutoConfigureMockMvc
+@ContextConfiguration(initializers = JwtTestInitializer.class)
 class SwaggerConfigTest {
 
     // HTTP 테스트 도구: 요청과 응답 검증에 사용
@@ -30,20 +33,125 @@ class SwaggerConfigTest {
     @Autowired
     private SwaggerConfig swaggerConfig;
 
-    // 업무 API와 태그 없이 생성한 기본 문서의 미인증 200 응답과 인증 방식 확인
+    // 공개키 경로가 포함된 문서의 미인증 200 응답과 인증 방식 확인
     @Test
-    @DisplayName("업무 API 없는 문서의 200 응답과 Bearer 보안 스킴")
-    void 업무_API_없는_문서의_200_응답과_Bearer_보안_스킴() throws Exception {
+    @DisplayName("공개키 문서의 200 응답과 Bearer 보안 스킴")
+    void 공개키_문서의_200_응답과_Bearer_보안_스킴() throws Exception {
         mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.openapi").exists())
                 .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.type").value("http"))
                 .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.scheme").value("bearer"))
                 .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.bearerFormat").value("JWT"))
-                .andExpect(jsonPath("$.paths").isEmpty())
-                .andExpect(jsonPath("$.tags").doesNotExist())
+                .andExpect(jsonPath("$.paths['/oauth2/jwks'].get").exists())
+                .andExpect(jsonPath("$.paths['/oauth2/jwks'].get.security").doesNotExist())
+                .andExpect(jsonPath("$.tags[0].name").value("인증"))
+                .andExpect(jsonPath("$.tags[1].name").value("공개키"))
                 .andExpect(jsonPath("$.security").doesNotExist())
                 .andExpect(jsonPath("$.success").doesNotExist());
+    }
+
+    // 로그인 요청의 필수값과 길이, 공개 접근 및 실제 인증 응답의 스키마와 예시 확인
+    @Test
+    @DisplayName("로그인 요청과 성공 및 오류 명세")
+    void 로그인_요청과_성공_및_오류_명세() throws Exception {
+        String login = "$.paths['/api/auth/login'].post";
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(login + ".security").doesNotExist())
+                .andExpect(jsonPath(login + ".responses['200'].content['application/json'].example.success").value(true))
+                .andExpect(jsonPath(login + ".responses['200'].content['application/json'].schema").exists())
+                .andExpect(jsonPath(login + ".responses['400'].description").exists())
+                .andExpect(jsonPath(login + ".responses['401'].headers['WWW-Authenticate']").exists())
+                .andExpect(jsonPath(login + ".responses['403'].description").exists())
+                .andExpect(jsonPath("$.components.schemas.LoginRequest.required").value(
+                        org.hamcrest.Matchers.hasItems("employeeNumber", "password")
+                ))
+                .andExpect(jsonPath("$.components.schemas.LoginRequest.properties.employeeNumber.maxLength").value(32))
+                .andExpect(jsonPath("$.components.schemas.LoginRequest.properties.employeeNumber.minLength").value(1))
+                .andExpect(jsonPath("$.components.schemas.LoginRequest.properties.password.maxLength").value(64))
+                .andExpect(jsonPath("$.components.schemas.LoginRequest.properties.password.format").value("password"))
+                .andExpect(jsonPath(login + ".responses['400'].content['application/json'].schema").exists())
+                .andExpect(jsonPath(login + ".responses['401'].content['application/json'].schema").exists())
+                .andExpect(jsonPath(login + ".responses['403'].content['application/json'].schema").exists())
+                .andExpect(jsonPath(
+                        login + ".responses['400'].content['application/json'].examples.VALIDATION_ERROR.value.error.code"
+                ).value("VALIDATION_ERROR"))
+                .andExpect(jsonPath(
+                        login + ".responses['400'].content['application/json'].examples.REQUEST_INVALID_FORMAT.value.error.code"
+                ).value("REQUEST_INVALID_FORMAT"));
+    }
+
+    // 필드 존재 여부와 null 허용을 구분하고 성공 및 오류 응답의 공통 구조 확인
+    @Test
+    @DisplayName("인증 응답의 필수 필드와 null 허용")
+    void 인증_응답의_필수_필드와_null_허용() throws Exception {
+        String schemas = "$.components.schemas";
+        String common = schemas + ".CommonResponseAuthResponse";
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(schemas + ".AuthResponse.required").value(org.hamcrest.Matchers.hasItems(
+                        "tokenType", "accessToken", "accessTokenExpiresAt", "refreshToken", "refreshTokenExpiresAt", "user"
+                )))
+                .andExpect(jsonPath(schemas + ".UserInfo.required").value(org.hamcrest.Matchers.hasItems(
+                        "employeeNumber", "name", "role", "tenancyType", "tenancyCode", "status", "passwordChangeRequired"
+                )))
+                .andExpect(jsonPath(common + ".required").value(
+                        org.hamcrest.Matchers.hasItems("success", "data", "error")
+                ))
+                .andExpect(jsonPath(schemas + ".ErrorResponse.required").value(
+                        org.hamcrest.Matchers.hasItems("code", "message", "details")
+                ))
+                .andExpect(jsonPath(common + ".properties.data.anyOf[0]['$ref']")
+                        .value("#/components/schemas/AuthResponse"))
+                .andExpect(jsonPath(common + ".properties.data.anyOf[1].type").value("null"))
+                .andExpect(jsonPath(common + ".properties.error.anyOf[0]['$ref']")
+                        .value("#/components/schemas/ErrorResponse"))
+                .andExpect(jsonPath(common + ".properties.error.anyOf[1].type").value("null"))
+                .andExpect(jsonPath(schemas + ".ErrorResponse.properties.details.type").doesNotExist());
+    }
+
+    // 재발급의 공개 접근과 로그아웃의 Bearer 인증, 실제 응답 및 오류 명세 확인
+    @Test
+    @DisplayName("재발급과 로그아웃의 Swagger 인증 및 응답 명세")
+    void 재발급과_로그아웃의_Swagger_인증_및_응답_명세() throws Exception {
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/auth/refresh'].post.security").doesNotExist())
+                .andExpect(jsonPath("$.paths['/api/auth/refresh'].post.responses['401'].content['application/json'].example.error.code")
+                        .value("AUTH_REFRESH_TOKEN_INVALID"))
+                .andExpect(jsonPath("$.components.schemas.RefreshRequest.required")
+                        .value(org.hamcrest.Matchers.hasItem("refreshToken")))
+                .andExpect(jsonPath("$.paths['/api/auth/logout'].post.security[0].bearerAuth").isArray())
+                .andExpect(jsonPath("$.paths['/api/auth/logout'].post.requestBody").doesNotExist())
+                .andExpect(jsonPath("$.paths['/api/auth/logout'].post.responses['200']").exists());
+    }
+
+    // 비밀번호 변경의 인증 필요 여부와 필드 제약 및 오류 예시를 실제 문서에서 확인
+    @Test
+    @DisplayName("비밀번호 변경의 Swagger 요청과 응답 명세")
+    void 비밀번호_변경의_Swagger_요청과_응답_명세() throws Exception {
+        String api = "$.paths['/api/auth/password'].patch";
+        String schema = "$.components.schemas.PasswordChangeRequest";
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(api + ".security[0].bearerAuth").isArray())
+                .andExpect(jsonPath(api + ".responses['200'].headers['Cache-Control']").exists())
+                .andExpect(jsonPath(api + ".responses['200'].content['application/json'].example.data.user.status")
+                        .value("ACTIVE"))
+                .andExpect(jsonPath(api + ".responses['401'].headers['WWW-Authenticate']").exists())
+                .andExpect(jsonPath(api + ".responses['403'].content['application/json'].example.error.code")
+                        .value("AUTH_ACCOUNT_SUSPENDED"))
+                .andExpect(jsonPath(api + ".responses['400'].content['application/json'].examples.VALIDATION_ERROR.value.error.details.newPasswordConfirm")
+                        .value("새 비밀번호가 일치하지 않습니다."))
+                .andExpect(jsonPath(api + ".responses['400'].content['application/json'].examples.AUTH_PASSWORD_SAME_AS_CURRENT")
+                        .exists())
+                .andExpect(jsonPath(schema + ".required").value(org.hamcrest.Matchers.hasItems(
+                        "currentPassword", "newPassword", "newPasswordConfirm"
+                )))
+                .andExpect(jsonPath(schema + ".properties.currentPassword.maxLength").value(64))
+                .andExpect(jsonPath(schema + ".properties.newPassword.minLength").value(8))
+                .andExpect(jsonPath(schema + ".properties.newPassword.format").value("password"));
     }
 
     // 정렬 기준에 없는 테스트용 태그 사이의 기존 순서 유지 확인
