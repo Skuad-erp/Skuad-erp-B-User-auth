@@ -42,6 +42,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.time.Clock;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -313,27 +314,54 @@ class AuthServiceIntegrationTest {
     void 재발급_중_로그아웃의_세션_삭제와_새_토큰_거부() throws Exception {
         AuthResponse login = authService.login(new LoginRequest("BR901", "Example123!"));
         long sid = jwtDecoder.decode(login.accessToken()).<Number>getClaim("sid").longValue();
-        CountDownLatch issuing = new CountDownLatch(1);
-        CountDownLatch logoutStarted = new CountDownLatch(1);
+        CompletableFuture<Integer> refreshBackend = new CompletableFuture<>();
+        CompletableFuture<Integer> logoutBackend = new CompletableFuture<>();
+        CountDownLatch continueRefresh = new CountDownLatch(1);
         doAnswer(invocation -> {
-            issuing.countDown();
-            if (!logoutStarted.await(10, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("로그아웃 시작 대기 시간 초과");
+            refreshBackend.complete(((Number) entityManager.createNativeQuery("SELECT pg_backend_pid()")
+                    .getSingleResult()).intValue());
+            if (!continueRefresh.await(20, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("재발급 진행 대기 시간 초과");
             }
             return invocation.callRealMethod();
         }).when(accessTokenService).issue(any(User.class), anyLong());
+        // 로그아웃 트랜잭션의 DB 연결 식별자 기록 후 실제 사용자 락 획득 시도
+        // Repository 프록시는 추상 메서드이므로 기본 Answer를 통해 실제 DB 조회에 위임
+        var repositoryAnswer = mockingDetails(userRepository).getMockCreationSettings().getDefaultAnswer();
+        doAnswer(invocation -> {
+            logoutBackend.complete(((Number) entityManager.createNativeQuery("SELECT pg_backend_pid()")
+                    .getSingleResult()).intValue());
+            return repositoryAnswer.answer(invocation);
+        }).when(userRepository).findByEmployeeNumberForUpdate("BR901");
 
         var executor = Executors.newFixedThreadPool(2);
         try {
             var refreshed = executor.submit(() -> authService.refresh(new RefreshRequest(login.refreshToken())));
             var loggedOut = executor.submit(() -> {
-                if (!issuing.await(10, TimeUnit.SECONDS)) {
-                    throw new IllegalStateException("재발급 시작 대기 시간 초과");
-                }
-                logoutStarted.countDown();
+                refreshBackend.get(10, TimeUnit.SECONDS);
                 authService.logout("BR901", sid);
                 return true;
             });
+            int refreshPid = refreshBackend.get(10, TimeUnit.SECONDS);
+            int logoutPid = logoutBackend.get(10, TimeUnit.SECONDS);
+
+            // 로그아웃이 재발급 트랜잭션의 락을 기다리는지 DB에서 확인 (최대 10초)
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            boolean waitingForRefresh = false;
+            while (System.nanoTime() < deadline) {
+                waitingForRefresh = Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+                        "SELECT ? = ANY(pg_blocking_pids(?))",
+                        Boolean.class,
+                        refreshPid,
+                        logoutPid
+                ));
+                if (waitingForRefresh) {
+                    break;
+                }
+                Thread.sleep(20);
+            }
+            assertThat(waitingForRefresh).as("재발급이 유지하는 락에 대한 로그아웃의 DB 대기").isTrue();
+            continueRefresh.countDown();
             AuthResponse result = refreshed.get(15, TimeUnit.SECONDS);
             assertThat(loggedOut.get(15, TimeUnit.SECONDS)).isTrue();
             assertThat(refreshTokenRepository.existsById(sid)).isFalse();
@@ -341,6 +369,7 @@ class AuthServiceIntegrationTest {
                     .isInstanceOfSatisfying(BusinessException.class, error ->
                             assertThat(error.getErrorCode()).isEqualTo(ErrorCode.AUTH_REFRESH_TOKEN_INVALID));
         } finally {
+            continueRefresh.countDown();
             executor.shutdownNow();
             assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
         }
