@@ -102,4 +102,16 @@ public class User {
     public void recordLogin(Instant loggedInAt) {
         this.lastLoginAt = loggedInAt;
     }
+
+    // 비밀번호 해시와 변경 시각 갱신, 변경 의무 해제 및 PENDING의 ACTIVE 전환
+    public void changePassword(String passwordHash, Instant changedAt) {
+        this.passwordHash = passwordHash;
+        this.passwordChangedAt = changedAt;
+
+        this.passwordChangeRequired = false;
+
+        if (this.status == UserStatus.PENDING) {
+            this.status = UserStatus.ACTIVE;
+        }
+    }
 }

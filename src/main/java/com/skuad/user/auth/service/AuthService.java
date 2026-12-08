@@ -3,6 +3,7 @@ package com.skuad.user.auth.service;
 import com.skuad.user.auth.domain.RefreshToken;
 import com.skuad.user.auth.dto.AuthResponse;
 import com.skuad.user.auth.dto.LoginRequest;
+import com.skuad.user.auth.dto.PasswordChangeRequest;
 import com.skuad.user.auth.dto.RefreshRequest;
 import com.skuad.user.auth.repository.RefreshTokenRepository;
 import com.skuad.user.auth.token.RefreshTokenGenerator;
@@ -20,8 +21,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Map;
 
-// 로그인과 토큰 재발급, 현재 로그인 세션 종료
+// 로그인과 토큰 재발급, 비밀번호 변경 및 현재 로그인 세션 종료
 @Service
 public class AuthService {
 
@@ -193,5 +195,72 @@ public class AuthService {
 
         // 현재 로그인 세션만 삭제 (동일 사용자의 다른 로그인 세션 유지)
         refreshTokenRepository.delete(session);
+    }
+
+    // 본인 비밀번호 변경과 기존 모든 세션 삭제, 새 인증 토큰 발급
+    // 단일 트랜잭션: 비밀번호와 세션 변경 또는 토큰 발급 실패 시 전체 롤백
+    @Transactional
+    public AuthResponse changePassword(
+            String employeeNumber,
+            long sessionId,
+            PasswordChangeRequest request
+    ) {
+        // 확인 불일치는 DB 조회 없이 판단하는 입력 오류이므로 락 획득 (행 잠금) 전에 실제 요청 필드명으로 반환
+        if (!request.newPassword().equals(request.newPasswordConfirm())) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR,
+                    ErrorCode.VALIDATION_ERROR.getMessage(),
+                    Map.of("newPasswordConfirm", "새 비밀번호가 일치하지 않습니다.")
+            );
+        }
+
+        // 인증된 사번으로 사용자 조회 및 락 획득 (행 잠금)
+        User user = userRepository.findByEmployeeNumberForUpdate(employeeNumber)
+                .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_ACCESS_TOKEN_INVALID));
+
+        // 처리 중 재확인한 정지 계정은 비밀번호 변경 거부
+        if (user.getStatus() == UserStatus.SUSPENDED) {
+            throw new BusinessException(ErrorCode.AUTH_ACCOUNT_SUSPENDED);
+        }
+
+        // 동시 변경의 뒤 요청은 갱신된 해시와 비교하여 현재 비밀번호 불일치 반환
+        if (!passwordEncoder.matches(request.currentPassword(), user.getPasswordHash())) {
+            throw new BusinessException(ErrorCode.AUTH_CURRENT_PASSWORD_MISMATCH);
+        }
+
+        // 락 획득 (행 잠금) 후 현재 세션의 소유자와 만료 여부 재확인
+        RefreshToken session = refreshTokenRepository.findByIdAndUser_Id(sessionId, user.getId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_ACCESS_TOKEN_INVALID));
+        if (!clock.instant().isBefore(session.getExpiresAt())) {
+            throw new BusinessException(ErrorCode.AUTH_ACCESS_TOKEN_INVALID);
+        }
+
+        // 새 비밀번호가 현재 비밀번호와 같으면 변경 거부
+        if (passwordEncoder.matches(request.newPassword(), user.getPasswordHash())) {
+            throw new BusinessException(ErrorCode.AUTH_PASSWORD_SAME_AS_CURRENT);
+        }
+
+        // BCrypt 변환 이후 변경 시각과 새 세션의 고정 만료 시각 계산
+        String passwordHash = passwordEncoder.encode(request.newPassword());
+        Instant changedAt = clock.instant().truncatedTo(ChronoUnit.SECONDS);
+        Instant expiresAt = changedAt.plus(properties.refreshTokenTtl());
+
+        // 비밀번호와 상태 갱신 (Dirty Checking: JPA 변경 감지로 DB에 반영)
+        // lastLoginAt은 로그인 이력이므로 비밀번호 변경 시 유지
+        user.changePassword(passwordHash, changedAt);
+
+        // 현재 세션을 포함한 기존 모든 로그인 세션 삭제 (다른 기기의 이전 토큰 재발급 차단)
+        refreshTokenRepository.deleteAllByUser_Id(user.getId());
+
+        // 새 로그인 세션 생성 (기존 세션과 다른 sid 및 Refresh 토큰 발급)
+        String refreshToken = refreshTokenGenerator.generate();
+        RefreshToken newSession = refreshTokenRepository.save(new RefreshToken(
+                user,
+                refreshTokenGenerator.hash(refreshToken),
+                expiresAt,
+                changedAt
+        ));
+        Jwt accessToken = accessTokenService.issue(user, newSession.getId());
+        return AuthResponse.of(user, accessToken, refreshToken, expiresAt);
     }
 }

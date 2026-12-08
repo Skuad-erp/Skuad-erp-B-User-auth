@@ -10,6 +10,8 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
 import org.springframework.security.web.AuthenticationEntryPoint;
@@ -57,7 +59,13 @@ public class SecurityExceptionHandler implements AuthenticationEntryPoint, Acces
             HttpServletResponse response,
             AccessDeniedException exception
     ) throws IOException {
-        writeError(response, ErrorCode.AUTH_ACCESS_DENIED);
+        // PENDING 계정 업무 접근 거부와 일반 권한 부족을 서로 다른 오류 코드로 구분
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        ErrorCode errorCode = authentication instanceof JwtAuthenticationToken token
+                && "PENDING".equals(token.getToken().getClaimAsString("status"))
+                ? ErrorCode.AUTH_PASSWORD_CHANGE_REQUIRED
+                : ErrorCode.AUTH_ACCESS_DENIED;
+        writeError(response, errorCode);
     }
 
     // 예외 원문을 제외한 HTTP 상태와 UTF-8 JSON 공통 실패 응답 작성

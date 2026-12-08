@@ -2,6 +2,7 @@ package com.skuad.user.auth.controller;
 
 import com.skuad.user.auth.dto.AuthResponse;
 import com.skuad.user.auth.dto.LoginRequest;
+import com.skuad.user.auth.dto.PasswordChangeRequest;
 import com.skuad.user.auth.dto.RefreshRequest;
 import com.skuad.user.auth.service.AuthService;
 import com.skuad.user.global.response.CommonResponse;
@@ -20,12 +21,13 @@ import org.springframework.http.MediaType;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-// 로그인 요청 검증과 서비스 호출, 공통 인증 결과 반환
-@Tag(name = "인증", description = "로그인, 인증 토큰 발급/재발급, 로그아웃")
+// 인증 요청 검증과 서비스 호출, 공통 인증 결과 반환
+@Tag(name = "인증", description = "로그인, 인증 토큰 발급/재발급, 로그아웃, 비밀번호 변경")
 @RestController
 @RequestMapping("/api/auth")
 @RequiredArgsConstructor
@@ -33,6 +35,104 @@ public class AuthController {
 
     // 인증 서비스: 로그인 자격과 상태 확인 및 세션과 토큰 생성
     private final AuthService authService;
+
+    // 본인 비밀번호 변경: PATCH /api/auth/password
+    @Operation(
+            summary = "본인 비밀번호 변경 (현재 비밀번호, 새 비밀번호)",
+            description = """
+                    - 본인의 유효한 Access 토큰 필요, ACTIVE와 PENDING 허용
+                    - 성공 시 모든 기존 세션 삭제와 새 인증 토큰 발급, 응답의 토큰으로 교체
+                    - PENDING은 ACTIVE로 전환하고 비밀번호 변경 의무 해제
+                    """,
+            security = @SecurityRequirement(name = "bearerAuth")
+    )
+    @ApiResponse(
+            responseCode = "200",
+            description = "비밀번호 변경 성공과 새 인증 결과",
+            useReturnTypeSchema = true,
+            headers = @Header(name = "Cache-Control", schema = @Schema(type = "string", example = "no-store")),
+            content = @Content(
+                    mediaType = "application/json",
+                    examples = @ExampleObject(value = """
+                            {"success":true,"data":{"tokenType":"Bearer","accessToken":"new-access-token",
+                            "accessTokenExpiresAt":"2026-12-08T09:30:00Z","refreshToken":"new-refresh-token",
+                            "refreshTokenExpiresAt":"2026-12-08T21:00:00Z","user":{"employeeNumber":"BR002",
+                            "name":"정민수","role":"BRANCH_STAFF","tenancyType":"BRANCH","tenancyCode":"WH-BR-001",
+                            "status":"ACTIVE","passwordChangeRequired":false}},"error":null}
+                            """)
+            )
+    )
+    @ApiResponse(
+            responseCode = "400",
+            description = "입력 검증, 확인값 불일치, 현재 비밀번호 불일치/재사용",
+            content = @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CommonResponse.class),
+                    examples = {
+                            @ExampleObject(name = "VALIDATION_ERROR", value = """
+                                    {"success":false,"data":null,"error":{"code":"VALIDATION_ERROR",
+                                    "message":"요청 값이 올바르지 않습니다.",
+                                    "details":{"newPasswordConfirm":"새 비밀번호가 일치하지 않습니다."}}}
+                                    """),
+                            @ExampleObject(name = "AUTH_CURRENT_PASSWORD_MISMATCH", value = """
+                                    {"success":false,"data":null,"error":{"code":"AUTH_CURRENT_PASSWORD_MISMATCH",
+                                    "message":"현재 비밀번호가 일치하지 않습니다.","details":null}}
+                                    """),
+                            @ExampleObject(name = "AUTH_PASSWORD_SAME_AS_CURRENT", value = """
+                                    {"success":false,"data":null,"error":{"code":"AUTH_PASSWORD_SAME_AS_CURRENT",
+                                    "message":"현재 비밀번호와 다른 비밀번호를 입력해 주세요.","details":null}}
+                                    """),
+                            @ExampleObject(name = "REQUEST_INVALID_FORMAT", value = """
+                                    {"success":false,"data":null,"error":{"code":"REQUEST_INVALID_FORMAT",
+                                    "message":"요청 형식이 올바르지 않습니다.","details":null}}
+                                    """
+                            )
+                    }
+            )
+    )
+    @ApiResponse(
+            responseCode = "401",
+            description = "AUTH_ACCESS_TOKEN_INVALID: Access 토큰 누락 또는 오류, 만료되거나 삭제된 세션",
+            headers = @Header(
+                    name = "WWW-Authenticate",
+                    schema = @Schema(type = "string", example = "Bearer error=\"invalid_token\"")
+            ),
+            content = @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CommonResponse.class),
+                    examples = @ExampleObject(value = """
+                            {"success":false,"data":null,"error":{"code":"AUTH_ACCESS_TOKEN_INVALID",
+                            "message":"인증이 필요합니다. 다시 로그인해 주세요.","details":null}}
+                            """)
+            )
+    )
+    @ApiResponse(
+            responseCode = "403",
+            description = "AUTH_ACCOUNT_SUSPENDED: 처리 중 재확인한 계정이 SUSPENDED인 경우",
+            content = @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CommonResponse.class),
+                    examples = @ExampleObject(value = """
+                            {"success":false,"data":null,"error":{"code":"AUTH_ACCOUNT_SUSPENDED",
+                            "message":"비활성 계정입니다. 관리자에게 문의해 주세요.","details":null}}
+                            """)
+            )
+    )
+    @PatchMapping(
+            value = "/password",
+            consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE
+    )
+    public CommonResponse<AuthResponse> changePassword(
+            @Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt,
+            @Valid @RequestBody PasswordChangeRequest request
+    ) {
+        return CommonResponse.success(authService.changePassword(
+                jwt.getSubject(),
+                ((Number) jwt.getClaim("sid")).longValue(),
+                request
+        ));
+    }
 
     // 사번 로그인: POST /api/auth/login
     @Operation(

@@ -2,6 +2,7 @@ package com.skuad.user.auth.controller;
 
 import com.skuad.user.auth.dto.AuthResponse;
 import com.skuad.user.auth.dto.LoginRequest;
+import com.skuad.user.auth.dto.PasswordChangeRequest;
 import com.skuad.user.auth.dto.RefreshRequest;
 import com.skuad.user.auth.service.AuthService;
 import com.skuad.user.global.config.SecurityConfig;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -32,11 +34,13 @@ import java.time.Instant;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -257,6 +261,111 @@ class AuthControllerTest {
         mockMvc.perform(post("/api/auth/logout")).andExpect(status().isUnauthorized());
         when(jwtDecoder.decode("expired-token")).thenThrow(new BadJwtException("테스트 만료"));
         mockMvc.perform(post("/api/auth/logout").header(HttpHeaders.AUTHORIZATION, "Bearer expired-token"))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(authService);
+    }
+
+    // 강제 변경과 자율 변경 모두 인증된 사번과 sid 사용, 새 인증 결과 및 캐시 방지 반환
+    @ParameterizedTest
+    @EnumSource(value = UserStatus.class, names = {"ACTIVE", "PENDING"})
+    @DisplayName("비밀번호 변경의 인증 사용자 전달과 새 토큰 응답")
+    void 비밀번호_변경의_인증_사용자_전달과_새_토큰_응답(UserStatus accountStatus) throws Exception {
+        Jwt jwt = Jwt.withTokenValue("change-token").header("alg", "RS256")
+                .subject("BR002").claim("sid", 42L).claim("status", accountStatus.name()).build();
+        when(jwtDecoder.decode("change-token")).thenReturn(jwt);
+        when(authService.changePassword(any(), anyLong(), any())).thenReturn(response());
+        mockMvc.perform(patch("/api/auth/password")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer change-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"currentPassword":"old","newPassword":"NewPass456!",
+                                "newPasswordConfirm":"NewPass456!"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")))
+                .andExpect(jsonPath("$.data.accessToken").value("test-access-token"))
+                .andExpect(jsonPath("$.data.user.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.data.user.passwordChangeRequired").value(false));
+        verify(authService).changePassword(
+                "BR002", 42L, new PasswordChangeRequest("old", "NewPass456!", "NewPass456!")
+        );
+    }
+
+    // 필드별 정책 오류를 해당 입력 이름의 details로 반환하고 서비스 호출 생략
+    @ParameterizedTest
+    @CsvSource({
+            "currentPassword, 0, 비밀번호를 입력해 주세요.",
+            "currentPassword, 65, 비밀번호는 64자 이하여야 합니다.",
+            "currentPassword, 25, 비밀번호는 UTF-8 기준 72바이트 이하여야 합니다.",
+            "newPassword, 3, 비밀번호는 8자 이상이어야 합니다.",
+            "newPassword, 25, 비밀번호는 UTF-8 기준 72바이트 이하여야 합니다.",
+            "newPassword, 8, 비밀번호는 영문과 숫자를 각각 1자 이상 포함해야 합니다.",
+            "newPasswordConfirm, 0, 새 비밀번호 확인을 입력해 주세요."
+    })
+    @DisplayName("비밀번호 변경의 필드별 입력 오류")
+    void 비밀번호_변경의_필드별_입력_오류(String field, int size, String message) throws Exception {
+        String value = (size == 25 ? "가" : "a").repeat(size);
+        String current = field.equals("currentPassword") ? value : "OldPass123!";
+        String next = field.equals("newPassword") ? value : "NewPass456!";
+        String confirm = field.equals("newPasswordConfirm") ? value : next;
+        Jwt jwt = Jwt.withTokenValue("change-token").header("alg", "RS256")
+                .subject("BR002").claim("sid", 42L).claim("status", "PENDING").build();
+        when(jwtDecoder.decode("change-token")).thenReturn(jwt);
+        mockMvc.perform(patch("/api/auth/password")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer change-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"currentPassword":"%s","newPassword":"%s","newPasswordConfirm":"%s"}
+                                """.formatted(current, next, confirm)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.error.details." + field).value(message));
+        verifyNoInteractions(authService);
+    }
+
+    // Service의 비밀번호 변경 오류와 무효 세션을 공통 JSON 및 올바른 상태로 전달
+    @ParameterizedTest
+    @EnumSource(value = ErrorCode.class, names = {
+            "AUTH_CURRENT_PASSWORD_MISMATCH", "AUTH_PASSWORD_SAME_AS_CURRENT",
+            "AUTH_ACCOUNT_SUSPENDED", "AUTH_ACCESS_TOKEN_INVALID", "VALIDATION_ERROR"
+    })
+    @DisplayName("비밀번호 변경의 업무 오류 응답")
+    void 비밀번호_변경의_업무_오류_응답(ErrorCode error) throws Exception {
+        Jwt jwt = Jwt.withTokenValue("change-token").header("alg", "RS256")
+                .subject("BR002").claim("sid", 42L).claim("status", "ACTIVE").build();
+        when(jwtDecoder.decode("change-token")).thenReturn(jwt);
+        when(authService.changePassword(any(), anyLong(), any())).thenThrow(error == ErrorCode.VALIDATION_ERROR
+                ? new BusinessException(error, error.getMessage(), java.util.Map.of(
+                        "newPasswordConfirm", "새 비밀번호가 일치하지 않습니다."
+                ))
+                : new BusinessException(error));
+        var result = mockMvc.perform(patch("/api/auth/password")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer change-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"currentPassword":"OldPass123!","newPassword":"NewPass456!",
+                                "newPasswordConfirm":"NewPass456!"}
+                                """))
+                .andExpect(status().is(error.getStatus().value()))
+                .andExpect(jsonPath("$.error.code").value(error.name()))
+                .andExpect(jsonPath("$.error.message").value(error.getMessage()));
+        if (error == ErrorCode.AUTH_ACCESS_TOKEN_INVALID) {
+            result.andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer error=\"invalid_token\""));
+        } else {
+            result.andExpect(header().doesNotExist(HttpHeaders.WWW_AUTHENTICATE));
+        }
+        if (error == ErrorCode.VALIDATION_ERROR) {
+            result.andExpect(jsonPath("$.error.details.newPasswordConfirm").value("새 비밀번호가 일치하지 않습니다."));
+        }
+    }
+
+    // 비밀번호 변경은 토큰 없이 공개되지 않고 잘못된 토큰도 거부
+    @Test
+    @DisplayName("비밀번호 변경의 미인증 및 무효 토큰 거부")
+    void 비밀번호_변경의_미인증_및_무효_토큰_거부() throws Exception {
+        mockMvc.perform(patch("/api/auth/password")).andExpect(status().isUnauthorized());
+        when(jwtDecoder.decode("expired-token")).thenThrow(new BadJwtException("테스트 만료"));
+        mockMvc.perform(patch("/api/auth/password").header(HttpHeaders.AUTHORIZATION, "Bearer expired-token"))
                 .andExpect(status().isUnauthorized());
         verifyNoInteractions(authService);
     }

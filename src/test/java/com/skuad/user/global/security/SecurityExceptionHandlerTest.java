@@ -8,6 +8,9 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.InsufficientAuthenticationException;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import tools.jackson.databind.json.JsonMapper;
@@ -94,6 +97,27 @@ class SecurityExceptionHandlerTest {
                         {"success":false,"data":null,"error":{"code":"AUTH_ACCESS_DENIED",
                         "message":"접근 권한이 없습니다.","details":null}}
                         """));
+    }
+
+    // PENDING 업무 거부는 일반 권한 부족과 구분된 403으로 안내
+    @Test
+    @DisplayName("PENDING 업무 거부의 비밀번호 변경 안내")
+    void PENDING_업무_거부의_비밀번호_변경_안내() throws Exception {
+        Jwt jwt = Jwt.withTokenValue("pending-token").header("alg", "RS256")
+                .subject("BR002").claim("status", "PENDING").build();
+        try {
+            SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt));
+            MockHttpServletResponse response = new MockHttpServletResponse();
+            handler.handle(new MockHttpServletRequest(), response, new AccessDeniedException("내부 상태 정보"));
+            assertThat(response.getStatus()).isEqualTo(403);
+            assertThat(response.getHeader(HttpHeaders.WWW_AUTHENTICATE)).isNull();
+            assertThat(objectMapper.readTree(response.getContentAsString())
+                    .path("error")
+                    .path("code")
+                    .asString()).isEqualTo("AUTH_PASSWORD_CHANGE_REQUIRED");
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
     }
 
     // 인증 실패 응답의 고정 메시지와 null 필드 검증

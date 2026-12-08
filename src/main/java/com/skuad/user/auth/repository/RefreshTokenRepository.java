@@ -10,6 +10,9 @@ import java.util.Optional;
 // Refresh 토큰 Repository (로그인 세션별 토큰 해시와 고정 만료 시각 저장)
 public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long> {
 
+    // 사용자 ID에 해당하는 모든 Refresh 토큰 삭제 (비밀번호 변경 시 기존 세션 종료)
+    void deleteAllByUser_Id(Long userId);
+
     // 토큰 해시로 세션과 사용자 식별자(ID)만 조회 (Projection)
     // 사용자 락 획득 (행 잠금) 전 RefreshToken 엔티티가 영속성 컨텍스트에 등록되는 것을 방지
     @Query("""

@@ -3,6 +3,7 @@ package com.skuad.user.auth.service;
 import com.skuad.user.auth.domain.RefreshToken;
 import com.skuad.user.auth.dto.AuthResponse;
 import com.skuad.user.auth.dto.LoginRequest;
+import com.skuad.user.auth.dto.PasswordChangeRequest;
 import com.skuad.user.auth.dto.RefreshRequest;
 import com.skuad.user.auth.repository.RefreshTokenRepository;
 import com.skuad.user.auth.token.RefreshTokenGenerator;
@@ -19,6 +20,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -32,6 +35,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Optional;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -196,6 +200,123 @@ class AuthServiceTest {
                         assertThat(error.getErrorCode()).isEqualTo(ErrorCode.AUTH_ACCESS_TOKEN_INVALID));
         verify(refreshTokenRepository).findByIdAndUser_Id(42L, 1L);
         verify(refreshTokenRepository, never()).delete(any(RefreshToken.class));
+    }
+
+    // 강제 변경과 자율 변경의 상태 전환, 세션 교체와 마지막 로그인 시각 유지 검증
+    @ParameterizedTest
+    @EnumSource(value = UserStatus.class, names = {"ACTIVE", "PENDING"})
+    @DisplayName("비밀번호 변경과 상태 전환 및 새 세션 생성")
+    void 비밀번호_변경과_상태_전환_및_새_세션_생성(UserStatus status) {
+        User user = user(status);
+        ReflectionTestUtils.setField(user, "id", 1L);
+        user.recordLogin(NOW.minusSeconds(300));
+        when(userRepository.findByEmployeeNumberForUpdate("BR002")).thenReturn(Optional.of(user));
+        when(refreshTokenRepository.findByIdAndUser_Id(42L, 1L)).thenReturn(Optional.of(new RefreshToken(
+                user, "old-hash", NOW.plusSeconds(100), NOW.minusSeconds(300)
+        )));
+        when(refreshTokenRepository.save(any(RefreshToken.class))).thenAnswer(invocation -> {
+            RefreshToken session = invocation.getArgument(0);
+            ReflectionTestUtils.setField(session, "id", 43L);
+            return session;
+        });
+        Jwt token = Jwt.withTokenValue("new-access-token").header("alg", "RS256")
+                .subject("BR002").issuedAt(NOW).expiresAt(NOW.plusSeconds(1800)).build();
+        when(accessTokenService.issue(user, 43L)).thenReturn(token);
+
+        AuthResponse response = service.changePassword(
+                "BR002", 42L, new PasswordChangeRequest("Example123!", "NewPass456!", "NewPass456!")
+        );
+
+        assertThat(passwordEncoder.matches("NewPass456!", user.getPasswordHash())).isTrue();
+        assertThat(user.getPasswordChangedAt()).isEqualTo(NOW);
+        assertThat(user.getLastLoginAt()).isEqualTo(NOW.minusSeconds(300));
+        assertThat(user.getStatus()).isEqualTo(UserStatus.ACTIVE);
+        assertThat(user.isPasswordChangeRequired()).isFalse();
+        verify(refreshTokenRepository).deleteAllByUser_Id(1L);
+        ArgumentCaptor<RefreshToken> session = ArgumentCaptor.forClass(RefreshToken.class);
+        verify(refreshTokenRepository).save(session.capture());
+        assertThat(session.getValue().getTokenHash()).isEqualTo(generator.hash(response.refreshToken()));
+        assertThat(session.getValue().getCreatedAt()).isEqualTo(NOW);
+        assertThat(response.refreshTokenExpiresAt()).isEqualTo(NOW.plusSeconds(43200));
+        assertThat(response.user().status()).isEqualTo(UserStatus.ACTIVE);
+        assertThat(response.user().passwordChangeRequired()).isFalse();
+    }
+
+    // 실패한 비밀번호 검증은 사용자 상태와 기존 세션을 변경하지 않는지 확인
+    @ParameterizedTest
+    @CsvSource({
+            "wrong, NewPass456!, NewPass456!, AUTH_CURRENT_PASSWORD_MISMATCH",
+            "Example123!, Example123!, Example123!, AUTH_PASSWORD_SAME_AS_CURRENT",
+            "Example123!, NewPass456!, OtherPass789!, VALIDATION_ERROR"
+    })
+    @DisplayName("현재 비밀번호와 재사용 및 확인값 오류의 변경 거부")
+    void 현재_비밀번호와_재사용_및_확인값_오류의_변경_거부(
+            String current, String next, String confirm, ErrorCode expected
+    ) {
+        User user = user(UserStatus.PENDING);
+        ReflectionTestUtils.setField(user, "id", 1L);
+        String previousHash = user.getPasswordHash();
+        // 확인 불일치는 사용자 락 획득 (행 잠금) 전에 거부되므로 Repository 조회 준비 제외
+        if (expected != ErrorCode.VALIDATION_ERROR) {
+            when(userRepository.findByEmployeeNumberForUpdate("BR002")).thenReturn(Optional.of(user));
+        }
+        if (expected == ErrorCode.AUTH_PASSWORD_SAME_AS_CURRENT) {
+            when(refreshTokenRepository.findByIdAndUser_Id(42L, 1L)).thenReturn(Optional.of(new RefreshToken(
+                    user, "old-hash", NOW.plusSeconds(100), NOW
+            )));
+        }
+        assertThatThrownBy(() -> service.changePassword(
+                "BR002", 42L, new PasswordChangeRequest(current, next, confirm)
+        )).isInstanceOfSatisfying(BusinessException.class, error -> {
+            assertThat(error.getErrorCode()).isEqualTo(expected);
+            if (expected == ErrorCode.VALIDATION_ERROR) {
+                assertThat(error.getDetails()).isEqualTo(Map.of(
+                        "newPasswordConfirm", "새 비밀번호가 일치하지 않습니다."
+                ));
+            }
+        });
+        if (expected == ErrorCode.VALIDATION_ERROR) {
+            verifyNoInteractions(userRepository, refreshTokenRepository);
+        }
+        assertThat(user.getPasswordHash()).isEqualTo(previousHash);
+        assertThat(user.getPasswordChangedAt()).isNull();
+        assertThat(user.getStatus()).isEqualTo(UserStatus.PENDING);
+        verify(refreshTokenRepository, never()).deleteAllByUser_Id(any());
+        verify(refreshTokenRepository, never()).save(any(RefreshToken.class));
+        verifyNoInteractions(accessTokenService);
+    }
+
+    // 변경 도중 정지 상태가 확인되면 비밀번호 비교와 세션 처리 전 거부
+    @Test
+    @DisplayName("정지 계정의 비밀번호 변경 거부")
+    void 정지_계정의_비밀번호_변경_거부() {
+        User user = user(UserStatus.SUSPENDED);
+        when(userRepository.findByEmployeeNumberForUpdate("BR002"))
+                .thenReturn(Optional.of(user));
+        assertThatThrownBy(() -> service.changePassword(
+                "BR002", 42L, new PasswordChangeRequest("Example123!", "NewPass456!", "NewPass456!")
+        )).isInstanceOfSatisfying(BusinessException.class, error ->
+                assertThat(error.getErrorCode()).isEqualTo(ErrorCode.AUTH_ACCOUNT_SUSPENDED));
+        verifyNoInteractions(refreshTokenRepository, accessTokenService);
+    }
+
+    // 삭제된 세션과 만료 경계의 세션으로는 비밀번호 변경 불가
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("삭제되거나 만료된 세션의 비밀번호 변경 거부")
+    void 삭제되거나_만료된_세션의_비밀번호_변경_거부(boolean expired) {
+        User user = user(UserStatus.ACTIVE);
+        ReflectionTestUtils.setField(user, "id", 1L);
+        when(userRepository.findByEmployeeNumberForUpdate("BR002")).thenReturn(Optional.of(user));
+        when(refreshTokenRepository.findByIdAndUser_Id(42L, 1L)).thenReturn(expired
+                ? Optional.of(new RefreshToken(user, "old-hash", NOW, NOW.minusSeconds(100)))
+                : Optional.empty());
+        assertThatThrownBy(() -> service.changePassword(
+                "BR002", 42L, new PasswordChangeRequest("Example123!", "NewPass456!", "NewPass456!")
+        )).isInstanceOfSatisfying(BusinessException.class, error ->
+                assertThat(error.getErrorCode()).isEqualTo(ErrorCode.AUTH_ACCESS_TOKEN_INVALID));
+        verify(refreshTokenRepository, never()).deleteAllByUser_Id(any());
+        verifyNoInteractions(accessTokenService);
     }
 
     // 상태 분기 검증에 필요한 실제 사용자와 BCrypt 해시 생성

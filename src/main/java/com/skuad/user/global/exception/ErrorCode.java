@@ -35,6 +35,15 @@ public enum ErrorCode {
     // 비밀번호가 일치하지만 사용이 정지된 계정의 인증 거부
     AUTH_ACCOUNT_SUSPENDED(HttpStatus.FORBIDDEN, "비활성 계정입니다. 관리자에게 문의해 주세요."),
 
+    // 강제 비밀번호 변경이 필요한 사용자의 업무 접근 거부
+    AUTH_PASSWORD_CHANGE_REQUIRED(HttpStatus.FORBIDDEN, "비밀번호를 변경한 후 이용해 주세요."),
+
+    // 본인 비밀번호 변경 시 현재 비밀번호 불일치
+    AUTH_CURRENT_PASSWORD_MISMATCH(HttpStatus.BAD_REQUEST, "현재 비밀번호가 일치하지 않습니다."),
+
+    // 새 비밀번호와 현재 비밀번호가 같은 경우의 변경 거부
+    AUTH_PASSWORD_SAME_AS_CURRENT(HttpStatus.BAD_REQUEST, "현재 비밀번호와 다른 비밀번호를 입력해 주세요."),
+
     // 반환값 검증 실패 또는 예상하지 못한 서버 오류
     INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류가 발생했습니다.");
 

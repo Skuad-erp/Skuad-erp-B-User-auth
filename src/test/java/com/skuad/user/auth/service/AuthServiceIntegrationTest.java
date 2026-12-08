@@ -2,6 +2,7 @@ package com.skuad.user.auth.service;
 
 import com.skuad.user.auth.dto.AuthResponse;
 import com.skuad.user.auth.dto.LoginRequest;
+import com.skuad.user.auth.dto.PasswordChangeRequest;
 import com.skuad.user.auth.dto.RefreshRequest;
 import com.skuad.user.auth.repository.RefreshTokenRepository;
 import com.skuad.user.auth.token.RefreshTokenGenerator;
@@ -20,6 +21,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
@@ -52,6 +54,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.mockingDetails;
 
 // 실제 PostgreSQL에서 로그인 저장과 서비스 트랜잭션의 전체 롤백 검증
 @DataJpaTest
@@ -67,8 +70,8 @@ class AuthServiceIntegrationTest {
     @Autowired
     private AuthService authService;
 
-    // 사용자 Repository: 커밋된 로그인 시각 재조회와 테스트 계정 정리
-    @Autowired
+    // 사용자 Repository: 실제 락 획득 시점 조율과 커밋 결과 조회 및 테스트 계정 정리
+    @MockitoSpyBean
     private UserRepository userRepository;
 
     // SQL 조회 도구: 서비스 트랜잭션이 끝난 뒤 실제 세션 저장 결과 확인
@@ -306,8 +309,8 @@ class AuthServiceIntegrationTest {
 
     // 재발급이 사용자 락을 유지하는 동안 로그아웃 요청, 교체된 토큰도 최종 삭제 확인
     @Test
-    @DisplayName("재발급과 로그아웃 경합 후 세션 삭제")
-    void 재발급과_로그아웃_경합_후_세션_삭제() throws Exception {
+    @DisplayName("재발급 중 로그아웃의 세션 삭제와 새 토큰 거부")
+    void 재발급_중_로그아웃의_세션_삭제와_새_토큰_거부() throws Exception {
         AuthResponse login = authService.login(new LoginRequest("BR901", "Example123!"));
         long sid = jwtDecoder.decode(login.accessToken()).<Number>getClaim("sid").longValue();
         CountDownLatch issuing = new CountDownLatch(1);
@@ -340,6 +343,202 @@ class AuthServiceIntegrationTest {
         } finally {
             executor.shutdownNow();
             assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    // 비밀번호와 상태를 변경하고 모든 기존 세션을 삭제한 뒤 새 세션만 남기는지 검증
+    @ParameterizedTest
+    @EnumSource(value = UserStatus.class, names = {"ACTIVE", "PENDING"})
+    @DisplayName("실제 비밀번호 변경과 전체 세션 교체 및 상태 전환")
+    void 실제_비밀번호_변경과_전체_세션_교체_및_상태_전환(UserStatus status) {
+        jdbcTemplate.update(
+                "UPDATE users SET status = ?, password_change_required = ? WHERE id = ?",
+                status.name(), status == UserStatus.PENDING, user.getId()
+        );
+        AuthResponse first = authService.login(new LoginRequest("BR901", "Example123!"));
+        AuthResponse second = authService.login(new LoginRequest("BR901", "Example123!"));
+        Instant loggedInAt = userRepository.findById(user.getId()).orElseThrow().getLastLoginAt();
+        long sid = jwtDecoder.decode(first.accessToken()).<Number>getClaim("sid").longValue();
+
+        AuthResponse changed = authService.changePassword(
+                "BR901", sid, new PasswordChangeRequest("Example123!", "NewPass456!", "NewPass456!")
+        );
+
+        User found = userRepository.findById(user.getId()).orElseThrow();
+        assertThat(new BCryptPasswordEncoder(4).matches("NewPass456!", found.getPasswordHash())).isTrue();
+        assertThat(found.getPasswordChangedAt()).isNotNull();
+        assertThat(found.getLastLoginAt()).isEqualTo(loggedInAt);
+        assertThat(found.getStatus()).isEqualTo(UserStatus.ACTIVE);
+        assertThat(found.isPasswordChangeRequired()).isFalse();
+        assertThat(changed.refreshTokenExpiresAt()).isEqualTo(found.getPasswordChangedAt().plusSeconds(43200));
+        Jwt token = jwtDecoder.decode(changed.accessToken());
+        assertThat(token.<Number>getClaim("sid").longValue()).isNotEqualTo(sid);
+        assertThat(token.getClaimAsString("status")).isEqualTo("ACTIVE");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM refresh_tokens WHERE user_id = ?", Long.class, user.getId()
+        )).isEqualTo(1);
+        for (AuthResponse previous : List.of(first, second)) {
+            assertThatThrownBy(() -> authService.refresh(new RefreshRequest(previous.refreshToken())))
+                    .isInstanceOfSatisfying(BusinessException.class, error ->
+                            assertThat(error.getErrorCode()).isEqualTo(ErrorCode.AUTH_REFRESH_TOKEN_INVALID));
+        }
+        authService.refresh(new RefreshRequest(changed.refreshToken()));
+        assertThatThrownBy(() -> authService.login(new LoginRequest("BR901", "Example123!")))
+                .isInstanceOfSatisfying(BusinessException.class, error ->
+                        assertThat(error.getErrorCode()).isEqualTo(ErrorCode.AUTH_LOGIN_FAILED));
+        authService.login(new LoginRequest("BR901", "NewPass456!"));
+    }
+
+    // 비밀번호 UPDATE와 세션 DELETE 및 INSERT를 DB에 전달한 뒤 실패해도 기존 상태 복구
+    @Test
+    @DisplayName("비밀번호 변경의 실제 쓰기 이후 전체 롤백")
+    void 비밀번호_변경의_실제_쓰기_이후_전체_롤백() {
+        jdbcTemplate.update(
+                "UPDATE users SET status = 'PENDING', password_change_required = true WHERE id = ?", user.getId()
+        );
+        AuthResponse first = authService.login(new LoginRequest("BR901", "Example123!"));
+        AuthResponse second = authService.login(new LoginRequest("BR901", "Example123!"));
+        String previousHash = userRepository.findById(user.getId()).orElseThrow().getPasswordHash();
+        long sid = jwtDecoder.decode(first.accessToken()).<Number>getClaim("sid").longValue();
+        doAnswer(invocation -> {
+            entityManager.flush();
+            throw new JwtEncodingException("테스트 서명 실패");
+        }).when(accessTokenService).issue(any(User.class), anyLong());
+
+        assertThatThrownBy(() -> authService.changePassword(
+                "BR901", sid, new PasswordChangeRequest("Example123!", "NewPass456!", "NewPass456!")
+        )).isInstanceOf(JwtEncodingException.class);
+
+        User found = userRepository.findById(user.getId()).orElseThrow();
+        assertThat(found.getPasswordHash()).isEqualTo(previousHash);
+        assertThat(found.getPasswordChangedAt()).isNull();
+        assertThat(found.getStatus()).isEqualTo(UserStatus.PENDING);
+        assertThat(found.isPasswordChangeRequired()).isTrue();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM refresh_tokens WHERE user_id = ?", Long.class, user.getId()
+        )).isEqualTo(2);
+        doCallRealMethod().when(accessTokenService).issue(any(User.class), anyLong());
+        authService.refresh(new RefreshRequest(first.refreshToken()));
+        authService.refresh(new RefreshRequest(second.refreshToken()));
+    }
+
+    // 두 변경 요청의 사용자 조회 시작을 맞춘 뒤 실제 DB 락으로 순서대로 처리
+    @Test
+    @DisplayName("동시 비밀번호 변경 한 건 성공과 현재 비밀번호 재검사")
+    void 동시_비밀번호_변경_한_건_성공과_현재_비밀번호_재검사() throws Exception {
+        AuthResponse login = authService.login(new LoginRequest("BR901", "Example123!"));
+        long sid = jwtDecoder.decode(login.accessToken()).<Number>getClaim("sid").longValue();
+        CountDownLatch requestsStarted = new CountDownLatch(2);
+        // Repository 프록시는 추상 메서드이므로 기본 Answer를 통해 실제 DB 조회에 위임
+        var repositoryAnswer = mockingDetails(userRepository).getMockCreationSettings().getDefaultAnswer();
+        doAnswer(invocation -> {
+            requestsStarted.countDown();
+            if (!requestsStarted.await(10, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("비밀번호 변경 시작 대기 시간 초과");
+            }
+            return repositoryAnswer.answer(invocation);
+        }).when(userRepository).findByEmployeeNumberForUpdate("BR901");
+
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var first = executor.submit(() -> passwordChangeResult(sid));
+            var second = executor.submit(() -> passwordChangeResult(sid));
+            var results = List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS));
+            assertThat(results.stream().filter(AuthResponse.class::isInstance).count()).isEqualTo(1);
+            assertThat(results).contains(ErrorCode.AUTH_CURRENT_PASSWORD_MISMATCH);
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT count(*) FROM refresh_tokens WHERE user_id = ?", Long.class, user.getId()
+            )).isEqualTo(1);
+            AuthResponse success = (AuthResponse) results.stream().filter(AuthResponse.class::isInstance)
+                    .findFirst().orElseThrow();
+            authService.refresh(new RefreshRequest(success.refreshToken()));
+        } finally {
+            executor.shutdownNow();
+            assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    // 변경 요청이 사용자 락을 유지할 때 이전 비밀번호 로그인과 이전 세션의 재발급 및 로그아웃 대기와 거부, 새 세션 유지 검증
+    @ParameterizedTest
+    @ValueSource(strings = {"LOGIN", "REFRESH", "LOGOUT"})
+    @DisplayName("비밀번호 변경 중 로그인과 재발급 및 로그아웃의 이전 자격 거부")
+    void 비밀번호_변경_중_로그인과_재발급_및_로그아웃의_이전_자격_거부(String operation) throws Exception {
+        AuthResponse login = authService.login(new LoginRequest("BR901", "Example123!"));
+        long sid = jwtDecoder.decode(login.accessToken()).<Number>getClaim("sid").longValue();
+        CountDownLatch issuing = new CountDownLatch(1);
+        CountDownLatch authenticationStarted = new CountDownLatch(1);
+        // Repository 프록시의 기본 Answer로 실제 조회와 DB 락 획득 유지
+        var repositoryAnswer = mockingDetails(userRepository).getMockCreationSettings().getDefaultAnswer();
+        doAnswer(invocation -> {
+            issuing.countDown();
+            if (!authenticationStarted.await(10, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("인증 요청 시작 대기 시간 초과");
+            }
+            return invocation.callRealMethod();
+        }).when(accessTokenService).issue(any(User.class), anyLong());
+        // 로그인과 로그아웃은 비밀번호 변경과 같은 사번 기준 락 조회를 사용하므로 변경 토큰 발급 이후의 조회만 시작 신호로 사용
+        if (!operation.equals("REFRESH")) {
+            doAnswer(invocation -> {
+                if (issuing.getCount() == 0) {
+                    authenticationStarted.countDown();
+                }
+                return repositoryAnswer.answer(invocation);
+            }).when(userRepository).findByEmployeeNumberForUpdate("BR901");
+        } else {
+            doAnswer(invocation -> {
+                authenticationStarted.countDown();
+                return repositoryAnswer.answer(invocation);
+            }).when(userRepository).findByIdForUpdate(user.getId());
+        }
+
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var changed = executor.submit(() -> passwordChangeResult(sid));
+            var authentication = executor.submit(() -> {
+                if (!issuing.await(10, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("변경 토큰 발급 대기 시간 초과");
+                }
+                try {
+                    Object result = switch (operation) {
+                        case "LOGIN" -> authService.login(new LoginRequest("BR901", "Example123!"));
+                        case "REFRESH" -> authService.refresh(new RefreshRequest(login.refreshToken()));
+                        default -> {
+                            authService.logout("BR901", sid);
+                            yield true;
+                        }
+                    };
+                    return result;
+                } catch (BusinessException exception) {
+                    return exception.getErrorCode();
+                }
+            });
+            assertThat(changed.get(15, TimeUnit.SECONDS)).isInstanceOf(AuthResponse.class);
+            assertThat(authentication.get(15, TimeUnit.SECONDS)).isEqualTo(switch (operation) {
+                case "LOGIN" -> ErrorCode.AUTH_LOGIN_FAILED;
+                case "REFRESH" -> ErrorCode.AUTH_REFRESH_TOKEN_INVALID;
+                default -> ErrorCode.AUTH_ACCESS_TOKEN_INVALID;
+            });
+
+            // 비밀번호 변경이 만든 새 세션 1건만 남고, 이전 sid가 아닌지 확인 (이전 토큰의 로그아웃이 새 세션을 삭제하지 않음)
+            assertThat(jdbcTemplate.queryForList(
+                    "SELECT id FROM refresh_tokens WHERE user_id = ?",
+                    Long.class,
+                    user.getId()
+            )).singleElement().isNotEqualTo(sid);
+        } finally {
+            executor.shutdownNow();
+            assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    // 동시 비밀번호 변경 결과에서 예상한 업무 오류만 값으로 수집
+    private Object passwordChangeResult(long sid) {
+        try {
+            return authService.changePassword(
+                    "BR901", sid, new PasswordChangeRequest("Example123!", "NewPass456!", "NewPass456!")
+            );
+        } catch (BusinessException exception) {
+            return exception.getErrorCode();
         }
     }
 

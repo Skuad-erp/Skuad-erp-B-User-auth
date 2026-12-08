@@ -127,6 +127,33 @@ class SwaggerConfigTest {
                 .andExpect(jsonPath("$.paths['/api/auth/logout'].post.responses['200']").exists());
     }
 
+    // 비밀번호 변경의 인증 필요 여부와 필드 제약 및 오류 예시를 실제 문서에서 확인
+    @Test
+    @DisplayName("비밀번호 변경의 Swagger 요청과 응답 명세")
+    void 비밀번호_변경의_Swagger_요청과_응답_명세() throws Exception {
+        String api = "$.paths['/api/auth/password'].patch";
+        String schema = "$.components.schemas.PasswordChangeRequest";
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(api + ".security[0].bearerAuth").isArray())
+                .andExpect(jsonPath(api + ".responses['200'].headers['Cache-Control']").exists())
+                .andExpect(jsonPath(api + ".responses['200'].content['application/json'].example.data.user.status")
+                        .value("ACTIVE"))
+                .andExpect(jsonPath(api + ".responses['401'].headers['WWW-Authenticate']").exists())
+                .andExpect(jsonPath(api + ".responses['403'].content['application/json'].example.error.code")
+                        .value("AUTH_ACCOUNT_SUSPENDED"))
+                .andExpect(jsonPath(api + ".responses['400'].content['application/json'].examples.VALIDATION_ERROR.value.error.details.newPasswordConfirm")
+                        .value("새 비밀번호가 일치하지 않습니다."))
+                .andExpect(jsonPath(api + ".responses['400'].content['application/json'].examples.AUTH_PASSWORD_SAME_AS_CURRENT")
+                        .exists())
+                .andExpect(jsonPath(schema + ".required").value(org.hamcrest.Matchers.hasItems(
+                        "currentPassword", "newPassword", "newPasswordConfirm"
+                )))
+                .andExpect(jsonPath(schema + ".properties.currentPassword.maxLength").value(64))
+                .andExpect(jsonPath(schema + ".properties.newPassword.minLength").value(8))
+                .andExpect(jsonPath(schema + ".properties.newPassword.format").value("password"));
+    }
+
     // 정렬 기준에 없는 테스트용 태그 사이의 기존 순서 유지 확인
     @Test
     @DisplayName("정렬 기준이 없는 태그의 기존 순서 유지")
