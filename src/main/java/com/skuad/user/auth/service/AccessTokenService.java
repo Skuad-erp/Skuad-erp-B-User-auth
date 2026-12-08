@@ -37,7 +37,7 @@ public class AccessTokenService {
     // JWT 설정: 공통 발급자 조회에 사용
     private final JwtProperties properties;
 
-    // 로그인 검증을 마친 사용자와 저장된 세션 ID로 30분 유효한 Access 토큰 발급
+    // 인증을 마친 사용자와 저장된 세션 ID로 30분 유효한 Access 토큰 발급
     public Jwt issue(User user, long sid) {
         // Clock을 기준으로 현재 발급 시각 조회
         Instant issuedAt = clock.instant().truncatedTo(ChronoUnit.SECONDS);
