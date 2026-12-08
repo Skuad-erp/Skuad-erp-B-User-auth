@@ -29,6 +29,9 @@ public enum ErrorCode {
     // 사번 없음 또는 비밀번호 불일치의 동일한 로그인 실패 안내
     AUTH_LOGIN_FAILED(HttpStatus.UNAUTHORIZED, "사번 또는 비밀번호가 일치하지 않습니다."),
 
+    // Refresh 토큰 불일치, 교체, 삭제 또는 세션 만료
+    AUTH_REFRESH_TOKEN_INVALID(HttpStatus.UNAUTHORIZED, "로그인이 만료되었습니다. 다시 로그인해 주세요."),
+
     // 비밀번호가 일치하지만 사용이 정지된 계정의 인증 거부
     AUTH_ACCOUNT_SUSPENDED(HttpStatus.FORBIDDEN, "비활성 계정입니다. 관리자에게 문의해 주세요."),
 

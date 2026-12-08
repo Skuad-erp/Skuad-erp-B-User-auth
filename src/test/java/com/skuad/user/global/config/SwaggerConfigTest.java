@@ -111,6 +111,22 @@ class SwaggerConfigTest {
                 .andExpect(jsonPath(schemas + ".ErrorResponse.properties.details.type").doesNotExist());
     }
 
+    // 재발급의 공개 접근과 로그아웃의 Bearer 인증, 실제 응답 및 오류 명세 확인
+    @Test
+    @DisplayName("재발급과 로그아웃의 Swagger 인증 및 응답 명세")
+    void 재발급과_로그아웃의_Swagger_인증_및_응답_명세() throws Exception {
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/auth/refresh'].post.security").doesNotExist())
+                .andExpect(jsonPath("$.paths['/api/auth/refresh'].post.responses['401'].content['application/json'].example.error.code")
+                        .value("AUTH_REFRESH_TOKEN_INVALID"))
+                .andExpect(jsonPath("$.components.schemas.RefreshRequest.required")
+                        .value(org.hamcrest.Matchers.hasItem("refreshToken")))
+                .andExpect(jsonPath("$.paths['/api/auth/logout'].post.security[0].bearerAuth").isArray())
+                .andExpect(jsonPath("$.paths['/api/auth/logout'].post.requestBody").doesNotExist())
+                .andExpect(jsonPath("$.paths['/api/auth/logout'].post.responses['200']").exists());
+    }
+
     // 정렬 기준에 없는 테스트용 태그 사이의 기존 순서 유지 확인
     @Test
     @DisplayName("정렬 기준이 없는 태그의 기존 순서 유지")

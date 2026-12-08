@@ -99,10 +99,10 @@ class SecurityConfigTest {
                 .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"));
     }
 
-    // 헬스 체크 허용이 다른 운영 경로나 아직 미구현한 인증 API로 확장되지 않는지 확인
+    // 공개하지 않은 운영 경로와 인증 API GET 요청의 미인증 차단 확인
     @Test
-    @DisplayName("미지정 운영 경로와 미구현 인증 경로의 공개 차단")
-    void 미지정_운영_경로와_미구현_인증_경로의_공개_차단() throws Exception {
+    @DisplayName("공개하지 않은 운영 경로와 인증 API GET 요청의 차단")
+    void 공개하지_않은_운영_경로와_인증_API_GET_요청의_차단() throws Exception {
         for (String path : new String[]{"/actuator/info", "/actuator/health/db", "/api/auth/login", "/api/auth/refresh"}) {
             mockMvc.perform(get(path))
                     .andExpect(status().isUnauthorized());

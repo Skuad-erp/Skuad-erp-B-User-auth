@@ -15,10 +15,25 @@ public interface UserRepository extends JpaRepository<User, Long> {
     // 사번으로 사용자 계정 조회 (없으면 빈 Optional 반환)
     Optional<User> findByEmployeeNumber(String employeeNumber);
 
-    // 사번으로 사용자 조회 및 행 잠금 (로그인과 비밀번호 변경 간 동시성 문제 방지)
+    // 사번으로 사용자 조회 및 락 획득 (행 잠금)
+    // 로그인, 로그아웃, 비밀번호 변경 간 동시성 문제 방지
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select u from User u where u.employeeNumber = :employeeNumber")
+    @Query("""
+            SELECT u
+            FROM User u
+            WHERE u.employeeNumber = :employeeNumber
+            """)
     Optional<User> findByEmployeeNumberForUpdate(@Param("employeeNumber") String employeeNumber);
+
+    // 사용자 ID로 사용자 조회 및 락 획득 (행 잠금)
+    // 동시 재발급과 세션 삭제 간 동시성 문제 방지
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT u
+            FROM User u
+            WHERE u.id = :id
+            """)
+    Optional<User> findByIdForUpdate(@Param("id") Long id);
 
     // 사번으로 사용자 계정 존재 여부 조회 (등록할 사번의 중복 확인 용도)
     boolean existsByEmployeeNumber(String employeeNumber);

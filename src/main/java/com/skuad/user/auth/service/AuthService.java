@@ -3,6 +3,7 @@ package com.skuad.user.auth.service;
 import com.skuad.user.auth.domain.RefreshToken;
 import com.skuad.user.auth.dto.AuthResponse;
 import com.skuad.user.auth.dto.LoginRequest;
+import com.skuad.user.auth.dto.RefreshRequest;
 import com.skuad.user.auth.repository.RefreshTokenRepository;
 import com.skuad.user.auth.token.RefreshTokenGenerator;
 import com.skuad.user.global.config.JwtProperties;
@@ -20,11 +21,11 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 
-// 로그인 자격과 상태를 확인하고 로그인 시각 갱신 및 세션과 인증 토큰 생성
+// 로그인과 토큰 재발급, 현재 로그인 세션 종료
 @Service
 public class AuthService {
 
-    // 사용자 Repository: 사용자 행 잠금과 현재 인증 정보 조회
+    // 사용자 Repository: 사용자 락 획득 (행 잠금)과 현재 인증 정보 조회
     private final UserRepository userRepository;
 
     // 세션 Repository: Refresh 토큰 해시와 고정 만료 시각 저장
@@ -39,7 +40,7 @@ public class AuthService {
     // Access 토큰 발급 서비스: 저장한 세션 ID를 포함한 서명 토큰 발급
     private final AccessTokenService accessTokenService;
 
-    // Clock: 잠금 후 로그인 시각과 세션 만료 시각 계산
+    // Clock: 락 획득 (행 잠금) 후 로그인 시각과 세션 만료 시각 계산
     private final Clock clock;
 
     // 인증 설정: Refresh 토큰 유효기간 조회
@@ -72,8 +73,8 @@ public class AuthService {
     // 단일 트랜잭션: 세션 저장 또는 토큰 발급 실패 시 로그인 시각과 세션 저장을 함께 롤백
     @Transactional
     public AuthResponse login(LoginRequest request) {
-        // 사번으로 사용자 조회 및 해당 DB 행 잠금
-        // 비밀번호 변경과 로그인이 동시에 발생할 때 변경 이전 비밀번호로 세션이 생성되는 것을 방지
+        // 사번으로 사용자 조회 및 락 획득 (행 잠금)
+        // 비밀번호 변경과 로그인이 동시에 발생할 때 변경 전 비밀번호로 세션이 생성되는 것을 방지
         User user = userRepository.findByEmployeeNumberForUpdate(request.employeeNumber())
                 .orElse(null);
 
@@ -120,5 +121,77 @@ public class AuthService {
 
         // 사용자 정보와 인증 토큰 및 만료 시각을 응답 DTO로 구성하여 반환
         return AuthResponse.of(user, accessToken, refreshToken, expiresAt);
+    }
+
+    // Refresh 토큰 검증 및 교체, 현재 사용자 정보로 Access 토큰 재발급
+    // 단일 트랜잭션: 토큰 발급 실패 시 Refresh 토큰 해시 변경을 롤백하여 기존 토큰 유지
+    @Transactional
+    public AuthResponse refresh(RefreshRequest request) {
+        // 요청받은 Refresh 토큰 원문을 SHA-256 해시로 변환
+        String hash = refreshTokenGenerator.hash(request.refreshToken());
+
+        // Refresh 토큰 해시로 세션 ID와 사용자 ID 조회 (일치하는 해시가 없으면 재발급 거부)
+        // 엔티티 조회 X, 식별자만 조회(Projection): 사용자 락 획득 (행 잠금) 전의 Refresh 토큰이 영속성 컨텍스트에 등록되는 것 방지, 단순 확인만 수행
+        var reference = refreshTokenRepository.findReferenceByTokenHash(hash)
+                .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_REFRESH_TOKEN_INVALID));
+
+        // 사용자 ID로 사용자 조회 및 락 획득 (행 잠금)
+        // 동일 사용자의 동시 재발급, 로그아웃 및 비밀번호 변경 간 동시성 문제 방지
+        User user = userRepository.findByIdForUpdate(reference.getUserId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_REFRESH_TOKEN_INVALID));
+
+        // 사용자 락 획득 (행 잠금) 이후 세션 ID와 사용자 ID로 현재 세션 조회 (세션 존재 여부와 소유자 확인)
+        RefreshToken session = refreshTokenRepository.findByIdAndUser_Id(reference.getSessionId(), user.getId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_REFRESH_TOKEN_INVALID));
+
+        // 사용자 락 획득 (행 잠금) 이후의 현재 UTC 시각 조회
+        Instant now = clock.instant();
+
+        // 요청받은 Refresh 토큰 해시와 DB에 저장된 해시 비교 및 만료 시각 검사
+        // 다른 요청에서 이미 교체한 토큰이거나 만료된 토큰이면 재발급 거부 (기존 세션 유지)
+        if (!hash.equals(session.getTokenHash()) || !now.isBefore(session.getExpiresAt())) {
+            throw new BusinessException(ErrorCode.AUTH_REFRESH_TOKEN_INVALID);
+        }
+
+        // Refresh 토큰 검증 완료 후 계정 상태 검사 (정지 계정은 재발급 거부)
+        if (user.getStatus() == UserStatus.SUSPENDED) {
+            throw new BusinessException(ErrorCode.AUTH_ACCOUNT_SUSPENDED);
+        }
+
+        // 새 Refresh 토큰 생성
+        String refreshToken = refreshTokenGenerator.generate();
+
+        // 기존 세션의 Refresh 토큰 해시 교체 (세션 ID, 생성 시각과 만료 시각 유지)
+        // Dirty Checking: JPA 변경 감지로 DB에 반영
+        session.changeTokenHash(refreshTokenGenerator.hash(refreshToken));
+
+        // 현재 사용자 정보와 기존 세션 ID를 사용하여 새로운 Access 토큰 발급
+        Jwt accessToken = accessTokenService.issue(user, session.getId());
+
+        // 사용자 정보와 새 인증 토큰 및 만료 시각을 응답 DTO로 구성하여 반환
+        return AuthResponse.of(user, accessToken, refreshToken, session.getExpiresAt());
+    }
+
+    // 현재 Access 토큰의 사번과 sid에 해당하는 로그인 세션 삭제
+    // 단일 트랜잭션: 세션 검증 및 삭제 과정에서 사용자 락을 유지하여 동시성 문제 방지
+    @Transactional
+    public void logout(String employeeNumber, long sessionId) {
+        // Access 토큰의 sub 클레임(사번)으로 사용자 조회 및 락 획득 (행 잠금)
+        // 동일 사용자의 토큰 재발급과 로그아웃 간 동시성 문제 방지
+        User user = userRepository.findByEmployeeNumberForUpdate(employeeNumber)
+                .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_ACCESS_TOKEN_INVALID));
+
+        // Access 토큰의 sid 클레임(세션 ID)과 사용자 ID로 세션 조회
+        // 세션 존재 여부와 소유자 확인 (다른 사용자의 세션 삭제 방지)
+        RefreshToken session = refreshTokenRepository.findByIdAndUser_Id(sessionId, user.getId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_ACCESS_TOKEN_INVALID));
+
+        // 세션 만료 여부와 계정 정지 여부 검사 (만료된 세션 또는 정지 계정은 거부)
+        if (!clock.instant().isBefore(session.getExpiresAt()) || user.getStatus() == UserStatus.SUSPENDED) {
+            throw new BusinessException(ErrorCode.AUTH_ACCESS_TOKEN_INVALID);
+        }
+
+        // 현재 로그인 세션만 삭제 (동일 사용자의 다른 로그인 세션 유지)
+        refreshTokenRepository.delete(session);
     }
 }

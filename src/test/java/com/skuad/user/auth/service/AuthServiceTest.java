@@ -3,6 +3,7 @@ package com.skuad.user.auth.service;
 import com.skuad.user.auth.domain.RefreshToken;
 import com.skuad.user.auth.dto.AuthResponse;
 import com.skuad.user.auth.dto.LoginRequest;
+import com.skuad.user.auth.dto.RefreshRequest;
 import com.skuad.user.auth.repository.RefreshTokenRepository;
 import com.skuad.user.auth.token.RefreshTokenGenerator;
 import com.skuad.user.global.config.JwtProperties;
@@ -24,6 +25,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -170,6 +172,30 @@ class AuthServiceTest {
 
         assertThat(user.getLastLoginAt()).isNull();
         verifyNoInteractions(refreshTokenRepository, accessTokenService);
+    }
+
+    // 등록되지 않은 토큰은 사용자 락 획득 (행 잠금)이나 토큰 발급 없이 재발급 거부
+    @Test
+    @DisplayName("없는 Refresh 토큰의 재발급 거부")
+    void 없는_Refresh_토큰의_재발급_거부() {
+        assertThatThrownBy(() -> service.refresh(new RefreshRequest("unknown")))
+                .isInstanceOfSatisfying(BusinessException.class, error ->
+                        assertThat(error.getErrorCode()).isEqualTo(ErrorCode.AUTH_REFRESH_TOKEN_INVALID));
+        verifyNoInteractions(userRepository, accessTokenService);
+    }
+
+    // 다른 사용자 소유의 sid는 삭제하지 않고 무효 세션으로 거부
+    @Test
+    @DisplayName("다른 사용자 세션의 로그아웃 거부")
+    void 다른_사용자_세션의_로그아웃_거부() {
+        User user = user(UserStatus.ACTIVE);
+        ReflectionTestUtils.setField(user, "id", 1L);
+        when(userRepository.findByEmployeeNumberForUpdate("BR002")).thenReturn(Optional.of(user));
+        assertThatThrownBy(() -> service.logout("BR002", 42L))
+                .isInstanceOfSatisfying(BusinessException.class, error ->
+                        assertThat(error.getErrorCode()).isEqualTo(ErrorCode.AUTH_ACCESS_TOKEN_INVALID));
+        verify(refreshTokenRepository).findByIdAndUser_Id(42L, 1L);
+        verify(refreshTokenRepository, never()).delete(any(RefreshToken.class));
     }
 
     // 상태 분기 검증에 필요한 실제 사용자와 BCrypt 해시 생성

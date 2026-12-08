@@ -48,6 +48,12 @@ public class RefreshToken {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    // 재발급한 Refresh 토큰 해시 반영 (세션 식별자와 생성 및 만료 시각 유지)
+    // Dirty Checking: JPA 변경 감지로 DB에 반영
+    public void changeTokenHash(String tokenHash) {
+        this.tokenHash = tokenHash;
+    }
+
     // 생성자: 사용자와 Refresh 토큰 해시, 만료 시각과 생성 시각을 전달받아 로그인 세션 생성
     public RefreshToken(
             User user,

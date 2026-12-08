@@ -38,7 +38,8 @@ public class SecurityConfig {
                 PathPatternRequestMatcher.pathPattern("/swagger-ui/**"),
                 PathPatternRequestMatcher.pathPattern("/v3/api-docs/**"),
                 PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/oauth2/jwks"),
-                PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/auth/login")
+                PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/auth/login"),
+                PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/auth/refresh")
         );
     }
 
