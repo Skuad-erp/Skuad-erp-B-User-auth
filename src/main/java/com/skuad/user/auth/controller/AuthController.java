@@ -283,9 +283,9 @@ public class AuthController {
             description = """
                     - 유효한 Access 토큰 필요, ACTIVE와 PENDING 허용, 요청 본문 없음
                     - 현재 sid의 세션만 삭제, 다른 로그인 세션 유지
-                    - 로그아웃 200 응답 수신 후 기기의 Access 토큰, Refresh 토큰과 사용자 정보 삭제
-                    - 통신 오류 또는 5xx 응답 시 토큰과 사용자 정보 유지, 로그아웃 재시도
-                    - Access 토큰 만료 시 재발급 후 새 Access 토큰으로 로그아웃 재요청 (401 응답은 실패 처리)
+                    - 200 응답 후 기기의 토큰과 사용자 정보 삭제. 통신 오류 또는 5xx 응답 시 유지 후 재시도
+                    - 401은 로그아웃 성공이 아님. 재발급 후 새 Access 토큰으로 재요청
+                    - 재발급 401 AUTH_REFRESH_TOKEN_INVALID 응답 시 인증 정보 삭제와 로그인 화면 이동, 통신 오류 또는 5xx 응답 시 유지
                     """,
             security = @SecurityRequirement(name = "bearerAuth")
     )
