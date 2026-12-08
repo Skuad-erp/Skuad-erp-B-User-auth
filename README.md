@@ -1,6 +1,7 @@
 # SKUad ERP User/Auth
 
-SKUad ERP의 사용자와 인증 서비스 구성 및 실행 가이드
+- User/Auth 설정 및 실행 가이드: README.md
+- 백엔드 서비스의 사용자 인증 적용 가이드: [auth-guide.md](docs/auth-guide.md)
 
 ## 실행 준비
 
