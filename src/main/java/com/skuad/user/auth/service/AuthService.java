@@ -197,15 +197,16 @@ public class AuthService {
         refreshTokenRepository.delete(session);
     }
 
-    // 본인 비밀번호 변경과 기존 모든 세션 삭제, 새 인증 토큰 발급
-    // 단일 트랜잭션: 비밀번호와 세션 변경 또는 토큰 발급 실패 시 전체 롤백
+    // 본인 비밀번호 변경과 기존 모든 세션 삭제 및 새 인증 토큰 발급
+    // 단일 트랜잭션: 비밀번호 갱신, 세션 삭제 및 저장, 토큰 발급 중 실패 시 전체 롤백
     @Transactional
     public AuthResponse changePassword(
             String employeeNumber,
             long sessionId,
             PasswordChangeRequest request
     ) {
-        // 확인 불일치는 DB 조회 없이 판단하는 입력 오류이므로 락 획득 (행 잠금) 전에 실제 요청 필드명으로 반환
+        // 새 비밀번호와 확인값의 일치 여부 검사 (DB 조회가 필요 없는 입력 검증이므로 사용자 행 락 획득 전에 수행)
+        // 불일치 시 요청 필드명(newPasswordConfirm)을 기준으로 검증 오류 반환
         if (!request.newPassword().equals(request.newPasswordConfirm())) {
             throw new BusinessException(
                     ErrorCode.VALIDATION_ERROR,
@@ -215,6 +216,7 @@ public class AuthService {
         }
 
         // 인증된 사번으로 사용자 조회 및 락 획득 (행 잠금)
+        // 비밀번호 변경과 로그인, 재발급, 로그아웃 간 동시성 문제 방지
         User user = userRepository.findByEmployeeNumberForUpdate(employeeNumber)
                 .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_ACCESS_TOKEN_INVALID));
 
@@ -223,44 +225,57 @@ public class AuthService {
             throw new BusinessException(ErrorCode.AUTH_ACCOUNT_SUSPENDED);
         }
 
-        // 동시 변경의 뒤 요청은 갱신된 해시와 비교하여 현재 비밀번호 불일치 반환
+        // 입력한 현재 비밀번호와 DB에 저장된 비밀번호 해시 비교, 불일치 시 변경 거부
+        // 앞 요청의 트랜잭션 종료 후 락 획득 (행 잠금), 갱신된 비밀번호 해시로 검증
         if (!passwordEncoder.matches(request.currentPassword(), user.getPasswordHash())) {
             throw new BusinessException(ErrorCode.AUTH_CURRENT_PASSWORD_MISMATCH);
         }
 
-        // 락 획득 (행 잠금) 후 현재 세션의 소유자와 만료 여부 재확인
+        // 락 획득 (행 잠금) 후 세션 ID와 사용자 ID로 현재 로그인 세션 조회 (소유자와 만료 여부 확인)
         RefreshToken session = refreshTokenRepository.findByIdAndUser_Id(sessionId, user.getId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_ACCESS_TOKEN_INVALID));
+
+        // 현재 시각이 세션 만료 시각 이상이면 비밀번호 변경 거부
         if (!clock.instant().isBefore(session.getExpiresAt())) {
             throw new BusinessException(ErrorCode.AUTH_ACCESS_TOKEN_INVALID);
         }
 
-        // 새 비밀번호가 현재 비밀번호와 같으면 변경 거부
+        // 새 비밀번호와 기존 비밀번호 해시 비교, 같으면 변경 거부
         if (passwordEncoder.matches(request.newPassword(), user.getPasswordHash())) {
             throw new BusinessException(ErrorCode.AUTH_PASSWORD_SAME_AS_CURRENT);
         }
 
-        // BCrypt 변환 이후 변경 시각과 새 세션의 고정 만료 시각 계산
+        // 새 비밀번호를 BCrypt 해시로 변환
         String passwordHash = passwordEncoder.encode(request.newPassword());
+        // 비밀번호 변경 시점의 UTC 시각 조회 (초 단위 기록)
         Instant changedAt = clock.instant().truncatedTo(ChronoUnit.SECONDS);
+        // 새 세션의 만료 시각 계산 (비밀번호 변경 시각 + 유효기간)
         Instant expiresAt = changedAt.plus(properties.refreshTokenTtl());
 
-        // 비밀번호와 상태 갱신 (Dirty Checking: JPA 변경 감지로 DB에 반영)
-        // lastLoginAt은 로그인 이력이므로 비밀번호 변경 시 유지
+        // 비밀번호 해시와 변경 시각 갱신 (Dirty Checking: JPA 변경 감지로 DB에 반영)
+        // PENDING 계정은 ACTIVE로 전환하고 비밀번호 변경 의무 해제
+        // 비밀번호 변경은 로그인과 별개이므로 lastLoginAt(마지막 로그인 시각) 유지
         user.changePassword(passwordHash, changedAt);
 
-        // 현재 세션을 포함한 기존 모든 로그인 세션 삭제 (다른 기기의 이전 토큰 재발급 차단)
+        // 현재 세션을 포함한 사용자의 기존 로그인 세션 전체 삭제
+        // 비밀번호 변경 이전에 발급된 모든 Refresh 토큰의 재사용 차단
         refreshTokenRepository.deleteAllByUser_Id(user.getId());
 
-        // 새 로그인 세션 생성 (기존 세션과 다른 sid 및 Refresh 토큰 발급)
+        // 새 Refresh 토큰 생성
         String refreshToken = refreshTokenGenerator.generate();
+
+        // 새 로그인 세션 생성 및 저장
         RefreshToken newSession = refreshTokenRepository.save(new RefreshToken(
                 user,
-                refreshTokenGenerator.hash(refreshToken),
+                refreshTokenGenerator.hash(refreshToken), // 원문 대신 SHA-256 해시 저장
                 expiresAt,
                 changedAt
         ));
+
+        // 변경된 사용자 정보와 새 로그인 세션 ID를 기준으로 Access 토큰 발급
         Jwt accessToken = accessTokenService.issue(user, newSession.getId());
+
+        // 변경된 사용자 정보와 인증 토큰 및 만료 시각을 응답 DTO로 구성하여 반환
         return AuthResponse.of(user, accessToken, refreshToken, expiresAt);
     }
 }
