@@ -206,9 +206,9 @@ public class AuthorizationServerConfig {
         for (AuthenticationProvider provider : providers) {
             // provider가 Client Credentials 방식의 토큰 발급을 처리하는 Provider인지 확인
             if (provider instanceof OAuth2ClientCredentialsAuthenticationProvider credentialsProvider) {
-                // 해당 Provider가 토큰 발급 요청을 처리할 때 사용할 검증 규칙을 지정(기본 검증까지 함께 연결 필요)
+                // 해당 Provider가 토큰 발급 요청을 처리할 때 사용할 Validator(검증기) 지정 (기본 검증까지 함께 연결 필요)
                 credentialsProvider.setAuthenticationValidator(
-                        // 기본 scope 검증 규칙 유지 (Spring Authorization Server 제공)
+                        // 기본 scope Validator(검증기) 유지 (Spring Authorization Server 제공)
                         // 등록된 Client에게 요청한 scope가 허용되어 있는지 검사
                         OAuth2ClientCredentialsAuthenticationValidator.DEFAULT_SCOPE_VALIDATOR
                                 // 프로젝트의 추가 검증 (기본 검증을 실행하고, 성공하면 다음 검증도 실행하도록 연결)

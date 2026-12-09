@@ -10,7 +10,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import java.util.Arrays;
 import java.util.Set;
 
-// 사용자 정의 검증기: JWT 서명 검증 후 Payload의 클레임이 Access 토큰 규칙을 충족하는지 검사
+// JWT Validator(검증기): 서명 확인을 마친 Access 토큰의 필수 클레임과 값 검사
 public class UserJwtValidator implements OAuth2TokenValidator<Jwt> {
 
     // Access 토큰에 허용하는 계정 상태 (정지 계정 제외)
