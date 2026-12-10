@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.hasItems;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -49,6 +50,31 @@ class SwaggerConfigTest {
                 .andExpect(jsonPath("$.tags[1].name").value("공개키"))
                 .andExpect(jsonPath("$.security").doesNotExist())
                 .andExpect(jsonPath("$.success").doesNotExist());
+    }
+
+    // 세션 확인 API의 내부 인증 스킴과 요청 및 응답 제약 검증
+    @Test
+    @DisplayName("로그인 세션 확인의 인증 및 요청과 응답 명세")
+    void 로그인_세션_확인의_인증_및_요청과_응답_명세() throws Exception {
+        String api = "$.paths['/internal/auth/sessions/verify'].post";
+        String request = "$.components.schemas.SessionVerificationRequest";
+        String response = "$.components.schemas.SessionVerificationResponse";
+
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(api + ".security[0].serviceBearerAuth").isArray())
+                .andExpect(jsonPath("$.components.securitySchemes.serviceBearerAuth.scheme").value("bearer"))
+                .andExpect(jsonPath(api + ".responses['200'].content['application/json'].examples").exists())
+                .andExpect(jsonPath(api + ".responses['400']").exists())
+                .andExpect(jsonPath(api + ".responses['401'].headers['WWW-Authenticate']").exists())
+                .andExpect(jsonPath(api + ".responses['403']").exists())
+                .andExpect(jsonPath(request + ".properties.sid.format").value("int64"))
+                .andExpect(jsonPath(request + ".properties.sid.minimum").value(1))
+                .andExpect(jsonPath(request + ".properties.employeeNumber.maxLength").value(32))
+                .andExpect(jsonPath(request + ".required").value(hasItems("sid", "employeeNumber")))
+                .andExpect(jsonPath(response + ".required").value(hasItems("valid", "expiresAt")))
+                .andExpect(jsonPath(response + ".properties.expiresAt.type").value(hasItems("string", "null")))
+                .andExpect(jsonPath(response + ".properties.expiresAt.format").value("date-time"));
     }
 
     // 로그인 요청의 필수값과 길이, 공개 접근 및 실제 인증 응답의 스키마와 예시 확인

@@ -61,6 +61,28 @@ class SecurityExceptionHandlerTest {
         assertAuthenticationError(response);
     }
 
+    // 내부 인증 실패의 공통 JSON 형식과 토큰 오류 헤더 검증
+    @Test
+    @DisplayName("백엔드 서비스 토큰 인증 실패의 공통 401 응답")
+    void 백엔드_서비스_토큰_인증_실패의_공통_401_응답() throws Exception {
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        handler.commenceServiceToken(
+                new MockHttpServletRequest(),
+                response,
+                new OAuth2AuthenticationException(new OAuth2Error("invalid_token"), "내부 토큰 정보")
+        );
+
+        assertThat(response.getStatus()).isEqualTo(401);
+        assertJsonContentType(response);
+        assertThat(response.getHeader(HttpHeaders.WWW_AUTHENTICATE)).isEqualTo("Bearer error=\"invalid_token\"");
+        assertThat(objectMapper.readTree(response.getContentAsString()))
+                .isEqualTo(objectMapper.readTree("""
+                        {"success":false,"data":null,"error":{"code":"AUTH_SERVICE_TOKEN_INVALID",
+                        "message":"서비스 인증 정보가 유효하지 않습니다.","details":null}}
+                        """));
+    }
+
     // 다른 OAuth2 오류를 invalid_token으로 잘못 표시하지 않는지 확인
     @Test
     @DisplayName("다른 OAuth2 오류의 기본 Bearer 헤더 유지")

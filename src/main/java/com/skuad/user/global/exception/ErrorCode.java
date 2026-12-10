@@ -23,7 +23,10 @@ public enum ErrorCode {
     // Access 토큰 누락, 검증 실패 또는 종료된 로그인 세션
     AUTH_ACCESS_TOKEN_INVALID(HttpStatus.UNAUTHORIZED, "인증이 필요합니다. 다시 로그인해 주세요."),
 
-    // 인증된 사용자의 접근 권한 부족
+    // 백엔드 서비스 토큰 누락 또는 검증 실패
+    AUTH_SERVICE_TOKEN_INVALID(HttpStatus.UNAUTHORIZED, "서비스 인증 정보가 유효하지 않습니다."),
+
+    // 인증된 사용자 또는 백엔드 서비스의 접근 권한 부족
     AUTH_ACCESS_DENIED(HttpStatus.FORBIDDEN, "접근 권한이 없습니다."),
 
     // 사번 없음 또는 비밀번호 불일치의 동일한 로그인 실패 안내

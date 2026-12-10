@@ -16,13 +16,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 // 로그인과 신규 비밀번호의 검증 정책, 경계값과 첫 오류 선택 검증
 class PasswordValidatorTest {
 
-    // 검증 도구 생성기: 테스트 종료 후 자원 정리
+    // Validator(검증기) 생성기: 테스트 종료 후 자원 정리
     private static final ValidatorFactory FACTORY = Validation.buildDefaultValidatorFactory();
 
-    // 요청 검증 도구: Spring과 DB 없이 실제 어노테이션 검사
+    // 요청 Validator(검증기): Spring과 DB 없이 실제 어노테이션 검사
     private final Validator validator = FACTORY.getValidator();
 
-    // 테스트에서 생성한 검증 도구 자원 정리
+    // 테스트에서 생성한 Validator(검증기) 생성기 자원 정리
     @AfterAll
     static void close() {
         FACTORY.close();

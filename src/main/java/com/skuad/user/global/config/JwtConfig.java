@@ -10,7 +10,9 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtValidators;
@@ -85,7 +87,15 @@ public class JwtConfig {
     // === JWT 검증 도구 (공개키를 사용한 JWT 서명 검증과 만료, 발급자 및 사용자 클레임 검증) ===
     @Bean
     public JwtDecoder jwtDecoder(RSAKey rsaKey, JwtProperties properties) throws Exception {
+        return createDecoder(rsaKey, properties, new UserJwtValidator());
+    }
 
+    // Access 토큰용과 내부 API용 JwtDecoder의 공통 구성 (서명과 발급자 검증, 필수 클레임 원본 보존)
+    static JwtDecoder createDecoder(
+            RSAKey rsaKey,
+            JwtProperties properties,
+            OAuth2TokenValidator<Jwt> claimsValidator
+    ) throws Exception {
         // 공개키와 서명 알고리즘 설정
         NimbusJwtDecoder decoder =
                 NimbusJwtDecoder.withPublicKey(     // 2. 추출한 객체를 JWT 서명 검증에 사용할 공개키로 지정
@@ -105,6 +115,8 @@ public class JwtConfig {
             Map<String, Object> converted =         // converted: 기본 변환 이후의 클레임
                     converter.convert(claims);      // claims: 기본 변환 이전의 클레임
 
+            // 기본 클레임 변환기는 iat가 없고 exp가 존재하는 경우 exp보다 1초 앞선 시각을 iat로 자동 설정
+            // Validator(검증기)가 iat 존재 여부를 검사할 때, 자동 추가된 값 때문에 필수 클레임 누락을 발견하지 못할 수 있음
             // containsKey(): Map에 지정한 Key의 존재 여부 검사
             if (!claims.containsKey("iat")) {
                 // 변환 이전에 iat가 없었다면 iat(자동 추가된 값)를 제거
@@ -114,20 +126,17 @@ public class JwtConfig {
             // 최종적으로 수정된 클레임 Map을 JwtDecoder에 반환
             return converted;
         });
-        // 기본 클레임 변환기는 iat가 없고 exp가 존재하는 경우 exp보다 1초 앞선 시각을 iat로 자동 설정
-        // UserJwtValidator가 iat 존재 여부를 검사할 때, 자동 추가된 값 때문에 필수 클레임 누락을 발견하지 못할 수 있음
 
-
-        // 기본 JWT 검증기와 사용자 정의 검증기(Access 토큰의 필수 클레임과 값 검증) 연결
+        // 기본 및 토큰 종류별 JWT Validator(검증기) 연결
         decoder.setJwtValidator(
-                // DelegatingOAuth2TokenValidator: 여러 JWT 검증기를 하나로 묶어서 사용할 수 있도록 제공하는 클래스
+                // DelegatingOAuth2TokenValidator: 여러 JWT Validator(검증기)를 하나로 묶어서 사용할 수 있도록 제공하는 클래스
                 new DelegatingOAuth2TokenValidator<>(
-                        // 기본 JWT 검증 규칙에 발급자 검증(JWT의 iss와 아래 설정값 일치 검증)을 추가한 검증기 생성
+                        // 기본 JWT 검증 규칙에 발급자 검증(JWT의 iss와 아래 설정값 일치 검증)을 추가한 Validator(검증기) 생성
                         JwtValidators.createDefaultWithIssuer(
                                 properties.issuer() // AUTH_ISSUER_URI(http://user-auth:8080)
                         ),
-                        // 사용자 정의 검증기: 기본 검증 규칙 외에 Access 토큰의 필수 클레임과 값 검증
-                        new UserJwtValidator()
+                        // 토큰 종류별 필수 클레임과 값 검사
+                        claimsValidator
                 )
         );
         return decoder;

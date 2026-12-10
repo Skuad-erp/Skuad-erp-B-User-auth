@@ -39,6 +39,14 @@ app:
     # Refresh 토큰 유효기간: 12시간 (개인 로컬 개발에서만 변경)
     refresh-token-ttl: ${REFRESH_TOKEN_TTL:}
 
+  # 백엔드 서비스 토큰 발급용 client 비밀값
+  service-clients:
+    gateway: ${GATEWAY_CLIENT_SECRET}
+    item: ${ITEM_CLIENT_SECRET}
+    inventory: ${INVENTORY_CLIENT_SECRET}
+    procurement: ${PROCUREMENT_CLIENT_SECRET}
+    sales: ${SALES_CLIENT_SECRET}
+
   # 초기 사용자 계정 생성 설정
   initial-users:
     # 자동 생성 여부 (기본값 false)

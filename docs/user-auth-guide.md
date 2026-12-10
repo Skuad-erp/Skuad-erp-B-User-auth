@@ -1,14 +1,14 @@
-# 백엔드 서비스 Access 토큰 연동
+# 백엔드 서비스의 사용자 인증
 
 백엔드 서비스(Item, Inventory, Procurement, Sales)의 사용자 인증 설정 가이드
 
 ## 적용 기준
 
 - Spring Boot 4.2.0, Java 17, OAuth2 Resource Server
-- Gateway: JWT 검증과 로그인 세션 유효성 확인
-- 백엔드 서비스: JWT 재검증, 계정 상태와 역할 및 소속 검사
-- 사용자 정보는 검증된 Access 토큰의 클레임 사용
-- 백엔드 서비스 간 인증은 별도 구성
+- Gateway: 사용자 Access 토큰 검증과 로그인 세션 유효성 확인
+- 백엔드 서비스: JWT 재검증, 계정 상태 클레임(`status`)과 역할 및 소속 검사
+- 사용자 정보는 검증된 사용자 Access 토큰의 클레임 사용
+- 내부 API 인증은 [백엔드 서비스 간 인증 가이드](service-auth-guide.md) 참조
 
 ## 환경변수
 
@@ -41,16 +41,16 @@ spring:
 | 파일 | 적용 내용 |
 | --- | --- |
 | `SecurityConfig.java` | JWT 검증, 역할 변환과 API 접근 제어 |
-| [UserJwtValidator.java](../src/main/java/com/skuad/user/auth/security/UserJwtValidator.java) | Access 토큰의 필수 클레임과 값 검사 |
+| [UserJwtValidator.java](../src/main/java/com/skuad/user/auth/security/UserJwtValidator.java) | 사용자 Access 토큰의 필수 클레임과 값 검사 |
 | [UserRole.java](../src/main/java/com/skuad/user/user/domain/UserRole.java) | 역할과 소속 유형 계산. 같은 Enum이 있으면 기존 타입과 연결 |
-| [SecurityExceptionHandler.java](../src/main/java/com/skuad/user/global/security/SecurityExceptionHandler.java) | 서비스의 공통 응답 및 오류 타입을 사용한 401과 403 처리 |
+| [SecurityExceptionHandler.java](../src/main/java/com/skuad/user/global/security/SecurityExceptionHandler.java) | 사용자 인증의 401과 403 처리 메서드를 기존 공통 오류 처리에 반영 |
 
 - 복사한 파일의 `package`와 프로젝트 내부 `import`를 적용할 서비스에 맞게 변경
 - 기존 오류 처리에 `AUTH_ACCESS_TOKEN_INVALID`, `AUTH_ACCESS_DENIED`, `AUTH_PASSWORD_CHANGE_REQUIRED`와 아래 응답 기준 반영
 
 ## SecurityConfig 예시
 
-내부 API는 이 예시에서 차단하며, 이미 별도 SecurityFilterChain으로 보호하는 서비스는 기존 내부 인증 구성을 유지하고 사용자 API 설정만 병합
+내부 API를 제공하는 서비스는 [백엔드 서비스 간 인증 가이드](service-auth-guide.md)의 SecurityFilterChain을 먼저 적용. 아래 예시는 사용자 API에 적용하며 별도 인증이 구성되지 않은 내부 경로는 차단
 
 ```java
 import com.skuad.user.auth.security.UserJwtValidator;
@@ -85,7 +85,7 @@ import java.util.Map;
 @Configuration
 public class SecurityConfig {
 
-    // JWKS 공개키로 RS256 서명과 만료, 발급자 및 Access 토큰 클레임 검증
+    // JWKS 공개키로 RS256 서명과 만료, 발급자 및 사용자 Access 토큰 클레임 검증
     @Bean
     public JwtDecoder jwtDecoder(
             @Value("${spring.security.oauth2.resourceserver.jwt.issuer-uri}") String issuer,
@@ -188,9 +188,9 @@ public class SecurityConfig {
 
 ## 공통 오류 응답
 
-| 상황 | HTTP | code | WWW-Authenticate |
+| 상황 | HTTP | 오류 코드 | WWW-Authenticate |
 | --- | --- | --- | --- |
-| Access 토큰 없음 | 401 | `AUTH_ACCESS_TOKEN_INVALID` | `Bearer` |
+| 사용자 Access 토큰 없음 | 401 | `AUTH_ACCESS_TOKEN_INVALID` | `Bearer` |
 | 만료, 서명 또는 발급자 오류, 클레임 누락 또는 오류, 토큰 종류 불일치 | 401 | `AUTH_ACCESS_TOKEN_INVALID` | `Bearer error="invalid_token"` |
 | PENDING의 업무 접근 | 403 | `AUTH_PASSWORD_CHANGE_REQUIRED` | 없음 |
 | 역할 또는 API 호출 권한 부족 | 403 | `AUTH_ACCESS_DENIED` | 없음 |
@@ -214,12 +214,10 @@ public class SecurityConfig {
 
 ## 연동 확인
 
-- [ ] 실제 발급 Access 토큰 검증과 역할 권한 변환
-- [ ] 누락, 만료, 다른 서명 키, 잘못된 발급자와 클레임의 401
+- [ ] 실제 발급 사용자 Access 토큰 검증과 역할 권한 변환
+- [ ] 누락, 만료, 다른 서명 키, 발급자 불일치와 필수 클레임 오류의 401 응답
 - [ ] 백엔드 서비스 토큰의 사용자 API 접근 차단
 - [ ] PENDING의 업무 API 접근 차단
 - [ ] API별 역할과 소속 범위 검사
 - [ ] 공통 오류 JSON, null 필드와 WWW-Authenticate 헤더 확인
 - [ ] 잘못된 Bearer 토큰이 포함된 공개 요청의 정상 처리
-
-세션 삭제 후 Gateway를 통한 후속 요청 차단은 Infra 통합 검증 범위

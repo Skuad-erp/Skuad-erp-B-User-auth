@@ -1,6 +1,7 @@
 package com.skuad.user.user.repository;
 
 import com.skuad.user.auth.domain.RefreshToken;
+import com.skuad.user.auth.repository.RefreshTokenRepository;
 import com.skuad.user.user.domain.User;
 import com.skuad.user.user.domain.UserRole;
 import com.skuad.user.user.domain.UserStatus;
@@ -12,6 +13,12 @@ import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.SQLException;
 import java.time.Instant;
@@ -20,10 +27,10 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-// V1 마이그레이션의 users, refresh_tokens와 엔티티 매핑, 제약조건을 실제 PostgreSQL에서 검증
-// 테스트 종료 후 데이터 변경은 롤백되지만 Flyway가 생성한 테이블은 유지되므로 테스트용 DB 사용
+// 실제 PostgreSQL에서 V1과 V2의 스키마, 엔티티 매핑, 제약조건 및 만료 세션 정리 검증
+// 기본 롤백 대상에서 제외한 락 테스트의 데이터는 해당 테스트에서 직접 정리
 
-// JPA 저장과 조회에 필요한 구성만 로드하고 각 테스트의 데이터 변경을 롤백
+// JPA 저장과 조회에 필요한 구성만 로드하고 기본적으로 테스트 데이터 변경을 롤백
 @DataJpaTest
 // 내장 DB(ex. H2)로 교체하지 않고 환경변수로 지정한 PostgreSQL 사용
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -31,6 +38,21 @@ class UserPersistenceTest {
 
     // 등록 시각 (서울 2026-01-01 00:00)
     private static final Instant CREATED_AT = Instant.parse("2025-12-31T15:00:00Z");
+
+    // 만료 기준 시각: 다른 테스트의 세션 데이터와 분리한 고정 시각
+    private static final Instant CLEANUP_CUTOFF = Instant.parse("2000-01-01T00:00:00Z");
+
+    // Refresh 토큰 Repository: 만료 세션 삭제와 잔존 여부 확인
+    @Autowired
+    private RefreshTokenRepository refreshTokenRepository;
+
+    // 트랜잭션 관리자: 사용자 락 획득과 만료 세션 정리를 별도 트랜잭션으로 검증
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
+    // SQL 실행 도구: 락 대기 시간 제한과 커밋된 테스트 데이터 정리
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     // 사용자 Repository: 사번 기준 조회와 저장 제약 검증에 사용
     @Autowired
@@ -71,7 +93,12 @@ class UserPersistenceTest {
         Long id = entityManager.persistAndFlush(user("HQ001", "부장")).getId();
 
         Object[] row = (Object[]) entityManager.getEntityManager()
-                .createNativeQuery("SELECT role, status FROM users WHERE id = :id")
+                .createNativeQuery("""
+                        SELECT role,
+                               status
+                        FROM users
+                        WHERE id = :id
+                        """)
                 .setParameter("id", id)
                 .getSingleResult();
 
@@ -210,15 +237,96 @@ class UserPersistenceTest {
                         assertThat(exception.getSQLState()).isEqualTo("23503"));
     }
 
-    // 사용자별 세션 일괄 삭제 조회용 인덱스 생성
+    // 삭제 대상 선택 순서(만료 시각, 세션 ID), 실행당 삭제 한도와 유효 세션 보존 검증
     @Test
-    @DisplayName("세션 사용자 ID 인덱스 생성")
-    void 세션_사용자_ID_인덱스_생성() {
+    @DisplayName("만료 경계와 배치 한도에 따른 세션 정리")
+    void 만료_경계와_배치_한도에_따른_세션_정리() {
+        User owner = entityManager.persist(user("CLEANUP-BATCH", "부장"));
+        Long before = entityManager.persist(expiringSession(owner, "a", CLEANUP_CUTOFF.minusSeconds(1)))
+                .getId();
+        Long firstAt = entityManager.persist(expiringSession(owner, "b", CLEANUP_CUTOFF))
+                .getId();
+        Long secondAt = entityManager.persist(expiringSession(owner, "c", CLEANUP_CUTOFF))
+                .getId();
+        Long after = entityManager.persist(expiringSession(owner, "d", CLEANUP_CUTOFF.plusSeconds(1)))
+                .getId();
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(refreshTokenRepository.deleteExpiredBatch(CLEANUP_CUTOFF, 2)).isEqualTo(2);
+        assertThat(refreshTokenRepository.findAllById(List.of(before, firstAt, secondAt, after)))
+                .extracting(RefreshToken::getId)
+                .containsExactlyInAnyOrder(secondAt, after);
+
+        assertThat(refreshTokenRepository.deleteExpiredBatch(CLEANUP_CUTOFF, 2)).isEqualTo(1);
+        assertThat(refreshTokenRepository.findAllById(List.of(before, firstAt, secondAt, after)))
+                .extracting(RefreshToken::getId)
+                .containsExactly(after);
+    }
+
+    // 사용자 락을 유지한 별도 트랜잭션과 세션 정리의 동시 실행 검증
+    @Test
+    @DisplayName("락이 잡힌 사용자의 세션 보존과 락 해제 후 정리")
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void 락이_잡힌_사용자의_세션_보존과_락_해제_후_정리() {
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        TransactionTemplate cleanupTransaction = new TransactionTemplate(transactionManager);
+        cleanupTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+
+        // 두 트랜잭션에서 조회할 수 있도록 계정과 세션을 먼저 커밋
+        List<RefreshToken> sessions = transaction.execute(status -> {
+            User lockedUser = entityManager.persist(user("CLEANUP-LOCKED", "부장"));
+            User availableUser = entityManager.persist(user("CLEANUP-AVAILABLE", "과장"));
+            RefreshToken locked = entityManager.persist(
+                    expiringSession(lockedUser, "e", CLEANUP_CUTOFF.minusSeconds(1))
+            );
+            RefreshToken available = entityManager.persist(
+                    expiringSession(availableUser, "f", CLEANUP_CUTOFF)
+            );
+            return List.of(locked, available);
+        });
+        RefreshToken locked = sessions.get(0);
+        RefreshToken available = sessions.get(1);
+
+        try {
+            transaction.executeWithoutResult(lockStatus -> {
+                assertThat(userRepository.findByIdForUpdate(locked.getUser().getId())).isPresent();
+
+                cleanupTransaction.executeWithoutResult(cleanupStatus -> {
+                    // SKIP LOCKED 누락으로 대기하는 경우 테스트를 빠르게 실패 처리
+                    jdbcTemplate.execute("SET LOCAL lock_timeout = '2s'");
+                    assertThat(refreshTokenRepository.deleteExpiredBatch(CLEANUP_CUTOFF, 2)).isEqualTo(1);
+                    assertThat(refreshTokenRepository.existsById(locked.getId())).isTrue();
+                    assertThat(refreshTokenRepository.existsById(available.getId())).isFalse();
+                });
+            });
+
+            transaction.executeWithoutResult(status -> {
+                assertThat(refreshTokenRepository.deleteExpiredBatch(CLEANUP_CUTOFF, 2)).isEqualTo(1);
+                assertThat(refreshTokenRepository.existsById(locked.getId())).isFalse();
+            });
+        } finally {
+            // 자동 롤백 대상이 아닌 테스트 계정과 세션만 삭제
+            transaction.executeWithoutResult(status -> {
+                for (RefreshToken session : sessions) {
+                    Long userId = session.getUser().getId();
+                    jdbcTemplate.update("DELETE FROM refresh_tokens WHERE user_id = ?", userId);
+                    jdbcTemplate.update("DELETE FROM users WHERE id = ?", userId);
+                }
+            });
+        }
+    }
+
+    // 사용자별 세션 조회와 만료 세션 정리에 필요한 인덱스 생성
+    @Test
+    @DisplayName("세션 사용자 ID와 만료 시각 인덱스 생성")
+    void 세션_사용자_ID와_만료_시각_인덱스_생성() {
         List<?> indexNames = entityManager.getEntityManager()
                 .createNativeQuery("SELECT indexname FROM pg_indexes WHERE tablename = 'refresh_tokens'")
                 .getResultList();
 
         assertThat(indexNames).anyMatch("idx_refresh_tokens_user_id"::equals);
+        assertThat(indexNames).anyMatch("idx_refresh_tokens_expires_at_id"::equals);
     }
 
     // 전달한 사번과 직급으로 ACTIVE 본사 매니저 계정 생성
@@ -234,6 +342,11 @@ class UserPersistenceTest {
                 false,
                 CREATED_AT
         );
+    }
+
+    // 지정한 만료 시각으로 테스트 세션 생성
+    private static RefreshToken expiringSession(User user, String hashCharacter, Instant expiresAt) {
+        return new RefreshToken(user, hashCharacter.repeat(64), expiresAt, expiresAt.minusSeconds(60));
     }
 
     // 전달한 사용자와 Refresh 토큰 해시로 테스트 세션 생성

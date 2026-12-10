@@ -5,7 +5,7 @@ import jakarta.validation.ConstraintValidatorContext;
 
 import java.nio.charset.StandardCharsets;
 
-// 로그인 및 신규 비밀번호의 유효성 검증과 오류 메시지 등록
+// 비밀번호 Validator(검증기): 로그인 및 신규 비밀번호의 유효성 검증과 오류 메시지 등록
 public class PasswordValidator implements ConstraintValidator<ValidPassword, String> {
 
     // 신규 비밀번호 정책 적용 여부 (최소 8자, 영문 및 숫자 포함)
