@@ -3,6 +3,7 @@ package com.skuad.user.auth.repository;
 import com.skuad.user.auth.domain.RefreshToken;
 import com.skuad.user.user.domain.UserStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -39,6 +40,28 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long
             WHERE r.id = :id
             """)
     Optional<SessionVerification> findVerificationById(@Param("id") Long id);
+
+    // 만료 시각, 세션 ID 순으로 삭제 대상 선택 (락이 잡힌 사용자 제외)
+    // 인증 변경과 같은 순서로 사용자 락 획득 (행 잠금) 후 세션 삭제
+    @Modifying // 데이터 조회가 아닌 변경 또는 삭제 쿼리임을 지정
+    @Query(value = """
+            DELETE FROM refresh_tokens
+            WHERE id IN (
+                /* refresh_tokens와 users 테이블을 사용자 ID로 연결 (추후 세션 소유자의 사용자 행에 락을 걸기 위한 목적) */
+                SELECT r.id
+                FROM refresh_tokens r
+                JOIN users u ON u.id = r.user_id
+                /* 만료된 세션(세션 만료 시각이 기준 시각과 같거나 이전인 경우)만 삭제 대상으로 선택 */
+                WHERE r.expires_at <= :cutoff
+                /* 삭제 대상의 순서 지정(1. 만료 시각이 빠른 순서 / 2. 세션 ID가 작은 순서) */
+                ORDER BY r.expires_at, r.id
+                /* 한 번의 정리작업 당 최대 삭제 건수 제한 */
+                LIMIT :limit
+                /* 사용자 행 잠금(쓰기 락 획득) 및 이미 잠긴 사용자 건너뛰기 */
+                FOR UPDATE OF u SKIP LOCKED
+            )
+            """, nativeQuery = true)
+    int deleteExpiredBatch(@Param("cutoff") Instant cutoff, @Param("limit") int limit);
 
     // 세션 유효성 판정에 필요한 값만 반환하는 인터페이스 기반 Projection
     interface SessionVerification {
