@@ -14,6 +14,8 @@ import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
+import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
+import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
 import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
 import org.springframework.security.oauth2.server.authorization.authentication.ClientSecretAuthenticationProvider;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2ClientCredentialsAuthenticationProvider;
@@ -153,13 +155,46 @@ public class AuthorizationServerConfig {
         };
     }
 
+    // 백엔드 서비스 토큰의 발급 이력 저장(기본 동작) 생략
+    // Spring Authorization Server는 토큰을 발급하면 기본적으로 발급 이력을 OAuth2AuthorizationService를 통해 관리
+    // 이때, 별도 구현 미등록 시 기본 메모리 저장소(InMemoryOAuth2AuthorizationService) 사용 → 쓰지 않는 기록이 폐기도 안 되고 누적
+    @Bean
+    public OAuth2AuthorizationService serviceTokenAuthorizationService() {
+        return new OAuth2AuthorizationService() {
+            // No-op(No Operation) 구현: 메서드 호출은 가능하지만 실질적으로 아무 작업도 하지 않음
+
+            // save 메서드 내부를 비움 → 토큰 발급은 그대로 수행하고 저장만 생략
+            @Override
+            public void save(OAuth2Authorization authorization) {
+            }
+
+            // 처음부터 저장하지 않았으니 삭제할 정보도 없음
+            @Override
+            public void remove(OAuth2Authorization authorization) {
+            }
+
+            // ID로 이력 조회 → 저장한 이력이 없으므로 항상 null 반환
+            @Override
+            public OAuth2Authorization findById(String id) {
+                return null;
+            }
+
+            // 토큰 값으로 이력 조회 → 저장한 이력이 없으므로 항상 null 반환
+            @Override
+            public OAuth2Authorization findByToken(String token, OAuth2TokenType tokenType) {
+                return null;
+            }
+        };
+    }
+
     // 토큰 발급 경로만 우선 처리 (미사용 OAuth2 기능과 기존 JWKS 경로의 중복 등록 방지)
     @Bean
     @Order(1) // 여러 SecurityFilterChain이 등록되어 있을 때 검사순서 우선순위를 지정하는 어노테이션
     public SecurityFilterChain authorizationServerSecurityFilterChain(
             HttpSecurity http,
             AuthorizationServerSettings settings,
-            PasswordEncoder passwordEncoder
+            PasswordEncoder passwordEncoder,
+            OAuth2AuthorizationService authorizationService
     ) throws Exception {
         // 발급 경로의 중복 지정을 피하기 위해 AuthorizationServerSettings의 경로 사용
         http.securityMatcher(settings.getTokenEndpoint())
@@ -175,6 +210,8 @@ public class AuthorizationServerConfig {
 
                 // OAuth2 Authorization Server 구성
                 .oauth2AuthorizationServer(server -> server
+                        // 발급 이력을 저장하지 않는 저장소 연결
+                        .authorizationService(authorizationService)
                         // 1. 비밀값 검증: 등록된 client 비밀값 해시를 기존 비밀번호 해시(BCrypt) 방식으로 검증하도록 설정
                         // AuthenticationProvider: Spring Security에서 특정 인증 방식의 실제 인증 처리를 담당
                         .clientAuthentication(client -> client.authenticationProviders(

@@ -19,7 +19,11 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
+import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
+import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
 import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.ObjectMapper;
 
@@ -32,6 +36,8 @@ import static org.hamcrest.Matchers.allOf;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.lessThanOrEqualTo;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -56,6 +62,10 @@ class ServiceTokenEndpointTest {
     // RSA 키: 발급 토큰의 공개키 검증
     @Autowired
     private RSAKey rsaKey;
+
+    // 발급 이력 저장소: 토큰 발급 경로의 연결과 이력 미저장 확인
+    @MockitoSpyBean
+    private OAuth2AuthorizationService authorizationService;
 
     // Access 토큰 발급 서비스: 미등록 경로의 기존 사용자 인증 검증
     @Autowired
@@ -158,6 +168,25 @@ class ServiceTokenEndpointTest {
                         .param("grant_type", "unsupported"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value("unsupported_grant_type"));
+    }
+
+    // 발급한 토큰은 공개키로 검증되고 발급 이력은 저장소에서 조회되지 않음
+    @Test
+    @DisplayName("발급 토큰의 검증과 발급 이력 미저장")
+    void 발급_토큰의_검증과_발급_이력_미저장() throws Exception {
+        String body = mockMvc.perform(post("/internal/oauth2/token")
+                        .with(httpBasic("gateway", "test-gateway-secret"))
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("grant_type", "client_credentials")
+                        .param("scope", "user-auth"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String tokenValue = objectMapper.readTree(body).path("access_token").asString();
+
+        assertThat(NimbusJwtDecoder.withPublicKey(rsaKey.toRSAPublicKey()).build().decode(tokenValue).getSubject())
+                .isEqualTo("gateway");
+        verify(authorizationService).save(any(OAuth2Authorization.class));
+        assertThat(authorizationService.findByToken(tokenValue, OAuth2TokenType.ACCESS_TOKEN)).isNull();
     }
 
     // 미사용 기본 경로는 미인증 401과 기존 인증 이후 404 유지
