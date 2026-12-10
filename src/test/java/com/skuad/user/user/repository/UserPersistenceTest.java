@@ -71,7 +71,12 @@ class UserPersistenceTest {
         Long id = entityManager.persistAndFlush(user("HQ001", "부장")).getId();
 
         Object[] row = (Object[]) entityManager.getEntityManager()
-                .createNativeQuery("SELECT role, status FROM users WHERE id = :id")
+                .createNativeQuery("""
+                        SELECT role,
+                               status
+                        FROM users
+                        WHERE id = :id
+                        """)
                 .setParameter("id", id)
                 .getSingleResult();
 
