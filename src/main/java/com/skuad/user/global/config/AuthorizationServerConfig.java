@@ -155,9 +155,9 @@ public class AuthorizationServerConfig {
         };
     }
 
-    // 백엔드 서비스 토큰의 발급 이력 저장(기본 동작) 생략
-    // Spring Authorization Server는 토큰을 발급하면 기본적으로 발급 이력을 OAuth2AuthorizationService를 통해 관리
-    // 이때, 별도 구현 미등록 시 기본 메모리 저장소(InMemoryOAuth2AuthorizationService) 사용 → 쓰지 않는 기록이 폐기도 안 되고 누적
+    // 백엔드 서비스 토큰의 발급 이력 저장 생략 (발급 이력을 저장하지 않는 OAuth2AuthorizationService 구현 등록)
+    // Spring Authorization Server는 토큰 발급 시 별도 구현이 없으면 기본 메모리 저장소(InMemoryOAuth2AuthorizationService)에 기록을 삭제하지 않고 계속 누적
+    // 백엔드 서비스 토큰은 사용자 토큰(로그아웃, 정지, 비밀번호 변경)과 달리 만료 전에 끊을 일이 없고, 수신 서비스가 공개키로 직접 검증하므로 발급 이력 저장 불필요
     @Bean
     public OAuth2AuthorizationService serviceTokenAuthorizationService() {
         return new OAuth2AuthorizationService() {
