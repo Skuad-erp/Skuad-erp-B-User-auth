@@ -61,8 +61,8 @@ public class SecurityConfig {
                 PathPatternRequestMatcher.pathPattern("/swagger-ui/**"),
                 PathPatternRequestMatcher.pathPattern("/v3/api-docs/**"),
                 PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/oauth2/jwks"),
-                PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/auth/login"),
-                PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/auth/refresh")
+                PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/auth/app/login"),
+                PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/auth/app/refresh")
         );
     }
 
@@ -116,8 +116,8 @@ public class SecurityConfig {
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(publicRequestMatcher).permitAll()
                         // PENDING에 허용할 보호 요청은 경로와 HTTP 메서드를 함께 지정
-                        .requestMatchers(HttpMethod.POST, "/api/auth/logout").authenticated()
-                        .requestMatchers(HttpMethod.PATCH, "/api/auth/password").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/app/logout").authenticated()
+                        .requestMatchers(HttpMethod.PATCH, "/api/auth/app/password").authenticated()
                         // 인증 여부와 계정 상태를 별도로 검사하여 미인증 요청 및 PENDING 계정 업무 접근 차단
                         .anyRequest().access(AuthorizationManagers.allOf(
                                 AuthenticatedAuthorizationManager.authenticated(),

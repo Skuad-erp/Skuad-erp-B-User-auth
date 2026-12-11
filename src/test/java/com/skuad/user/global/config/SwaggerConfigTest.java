@@ -46,7 +46,7 @@ class SwaggerConfigTest {
                 .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.bearerFormat").value("JWT"))
                 .andExpect(jsonPath("$.paths['/oauth2/jwks'].get").exists())
                 .andExpect(jsonPath("$.paths['/oauth2/jwks'].get.security").doesNotExist())
-                .andExpect(jsonPath("$.tags[0].name").value("인증"))
+                .andExpect(jsonPath("$.tags[0].name").value("인증 (앱)"))
                 .andExpect(jsonPath("$.tags[1].name").value("공개키"))
                 .andExpect(jsonPath("$.security").doesNotExist())
                 .andExpect(jsonPath("$.success").doesNotExist());
@@ -81,7 +81,7 @@ class SwaggerConfigTest {
     @Test
     @DisplayName("로그인 요청과 성공 및 오류 명세")
     void 로그인_요청과_성공_및_오류_명세() throws Exception {
-        String login = "$.paths['/api/auth/login'].post";
+        String login = "$.paths['/api/auth/app/login'].post";
         mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath(login + ".security").doesNotExist())
@@ -143,21 +143,21 @@ class SwaggerConfigTest {
     void 재발급과_로그아웃의_Swagger_인증_및_응답_명세() throws Exception {
         mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.paths['/api/auth/refresh'].post.security").doesNotExist())
-                .andExpect(jsonPath("$.paths['/api/auth/refresh'].post.responses['401'].content['application/json'].example.error.code")
+                .andExpect(jsonPath("$.paths['/api/auth/app/refresh'].post.security").doesNotExist())
+                .andExpect(jsonPath("$.paths['/api/auth/app/refresh'].post.responses['401'].content['application/json'].example.error.code")
                         .value("AUTH_REFRESH_TOKEN_INVALID"))
                 .andExpect(jsonPath("$.components.schemas.RefreshRequest.required")
                         .value(org.hamcrest.Matchers.hasItem("refreshToken")))
-                .andExpect(jsonPath("$.paths['/api/auth/logout'].post.security[0].bearerAuth").isArray())
-                .andExpect(jsonPath("$.paths['/api/auth/logout'].post.requestBody").doesNotExist())
-                .andExpect(jsonPath("$.paths['/api/auth/logout'].post.responses['200']").exists());
+                .andExpect(jsonPath("$.paths['/api/auth/app/logout'].post.security[0].bearerAuth").isArray())
+                .andExpect(jsonPath("$.paths['/api/auth/app/logout'].post.requestBody").doesNotExist())
+                .andExpect(jsonPath("$.paths['/api/auth/app/logout'].post.responses['200']").exists());
     }
 
     // 비밀번호 변경의 인증 필요 여부와 필드 제약 및 오류 예시를 실제 문서에서 확인
     @Test
     @DisplayName("비밀번호 변경의 Swagger 요청과 응답 명세")
     void 비밀번호_변경의_Swagger_요청과_응답_명세() throws Exception {
-        String api = "$.paths['/api/auth/password'].patch";
+        String api = "$.paths['/api/auth/app/password'].patch";
         String schema = "$.components.schemas.PasswordChangeRequest";
         mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
@@ -178,6 +178,18 @@ class SwaggerConfigTest {
                 .andExpect(jsonPath(schema + ".properties.currentPassword.maxLength").value(64))
                 .andExpect(jsonPath(schema + ".properties.newPassword.minLength").value(8))
                 .andExpect(jsonPath(schema + ".properties.newPassword.format").value("password"));
+    }
+
+    // 앱 경로로 옮긴 인증 API의 이전 경로가 문서에 남지 않는지 확인
+    @Test
+    @DisplayName("이전 인증 경로의 문서 미노출")
+    void 이전_인증_경로의_문서_미노출() throws Exception {
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/auth/login']").doesNotExist())
+                .andExpect(jsonPath("$.paths['/api/auth/refresh']").doesNotExist())
+                .andExpect(jsonPath("$.paths['/api/auth/logout']").doesNotExist())
+                .andExpect(jsonPath("$.paths['/api/auth/password']").doesNotExist());
     }
 
     // 정렬 기준에 없는 테스트용 태그 사이의 기존 순서 유지 확인
