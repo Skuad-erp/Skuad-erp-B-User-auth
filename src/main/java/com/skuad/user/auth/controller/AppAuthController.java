@@ -26,7 +26,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-// 앱 인증 요청 검증과 서비스 호출, 본문으로 인증 결과 반환
+// 앱 인증 API (Refresh 토큰은 본문으로 전달)
 @Tag(name = "인증 (앱)", description = "로그인, 토큰 재발급, 로그아웃, 비밀번호 변경 (Refresh 토큰 본문 전달)")
 @RestController
 @RequestMapping("/api/auth/app")
