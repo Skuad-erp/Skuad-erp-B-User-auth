@@ -239,34 +239,44 @@ public class AppAuthController {
                     """))
     )
     @ApiResponse(
-            responseCode = "400", description = "입력 검증 또는 요청 형식 오류",
-            content = @Content(schema = @Schema(implementation = CommonResponse.class), examples = {
-                    @ExampleObject(name = "VALIDATION_ERROR", value = """
-                            {"success":false,"data":null,"error":{"code":"VALIDATION_ERROR",
-                            "message":"요청 값이 올바르지 않습니다.","details":{"refreshToken":"Refresh 토큰을 입력해 주세요."}}}
-                            """),
-                    @ExampleObject(name = "REQUEST_INVALID_FORMAT", value = """
-                            {"success":false,"data":null,"error":{"code":"REQUEST_INVALID_FORMAT",
-                            "message":"요청 형식이 올바르지 않습니다.","details":null}}
-                            """)
-            })
+            responseCode = "400",
+            description = "입력 검증 또는 요청 형식 오류",
+            content = @Content(
+                    schema = @Schema(implementation = CommonResponse.class),
+                    examples = {
+                            @ExampleObject(name = "VALIDATION_ERROR", value = """
+                                    {"success":false,"data":null,"error":{"code":"VALIDATION_ERROR",
+                                    "message":"요청 값이 올바르지 않습니다.","details":{"refreshToken":"Refresh 토큰을 입력해 주세요."}}}
+                                    """),
+                            @ExampleObject(name = "REQUEST_INVALID_FORMAT", value = """
+                                    {"success":false,"data":null,"error":{"code":"REQUEST_INVALID_FORMAT",
+                                    "message":"요청 형식이 올바르지 않습니다.","details":null}}
+                                    """)
+                    }
+            )
     )
     @ApiResponse(
-            responseCode = "401", description = "AUTH_REFRESH_TOKEN_INVALID: 토큰 불일치, 이미 교체된 토큰, 삭제된 세션 또는 세션 만료",
+            responseCode = "401",
+            description = "AUTH_REFRESH_TOKEN_INVALID: 토큰 불일치, 이미 교체된 토큰, 삭제된 세션 또는 세션 만료",
             headers = @Header(name = "WWW-Authenticate", schema = @Schema(type = "string", example = "Bearer")),
-            content = @Content(schema = @Schema(implementation = CommonResponse.class),
+            content = @Content(
+                    schema = @Schema(implementation = CommonResponse.class),
                     examples = @ExampleObject(value = """
                             {"success":false,"data":null,"error":{"code":"AUTH_REFRESH_TOKEN_INVALID",
                             "message":"로그인이 만료되었습니다. 다시 로그인해 주세요.","details":null}}
-                            """))
+                            """)
+            )
     )
     @ApiResponse(
-            responseCode = "403", description = "AUTH_ACCOUNT_SUSPENDED: Refresh 토큰 검증 후 확인한 계정이 SUSPENDED인 경우",
-            content = @Content(schema = @Schema(implementation = CommonResponse.class),
+            responseCode = "403",
+            description = "AUTH_ACCOUNT_SUSPENDED: Refresh 토큰 검증 후 확인한 계정이 SUSPENDED인 경우",
+            content = @Content(
+                    schema = @Schema(implementation = CommonResponse.class),
                     examples = @ExampleObject(value = """
                             {"success":false,"data":null,"error":{"code":"AUTH_ACCOUNT_SUSPENDED",
                             "message":"비활성 계정입니다. 관리자에게 문의해 주세요.","details":null}}
-                            """))
+                            """)
+            )
     )
     @PostMapping(
             value = "/refresh",
@@ -290,20 +300,25 @@ public class AppAuthController {
             security = @SecurityRequirement(name = "bearerAuth")
     )
     @ApiResponse(
-            responseCode = "200", description = "현재 세션 삭제 완료", useReturnTypeSchema = true,
+            responseCode = "200",
+            description = "현재 세션 삭제 완료",
+            useReturnTypeSchema = true,
             content = @Content(examples = @ExampleObject(value = "{\"success\":true,\"data\":null,\"error\":null}"))
     )
     @ApiResponse(
-            responseCode = "401", description = "AUTH_ACCESS_TOKEN_INVALID: 무효한 Access 토큰 또는 세션",
+            responseCode = "401",
+            description = "AUTH_ACCESS_TOKEN_INVALID: 무효한 Access 토큰 또는 세션",
             headers = @Header(
                     name = "WWW-Authenticate",
                     schema = @Schema(type = "string", example = "Bearer error=\"invalid_token\"")
             ),
-            content = @Content(schema = @Schema(implementation = CommonResponse.class),
+            content = @Content(
+                    schema = @Schema(implementation = CommonResponse.class),
                     examples = @ExampleObject(value = """
                             {"success":false,"data":null,"error":{"code":"AUTH_ACCESS_TOKEN_INVALID",
                             "message":"인증이 필요합니다. 다시 로그인해 주세요.","details":null}}
-                            """))
+                            """)
+            )
     )
     @PostMapping(value = "/logout", produces = MediaType.APPLICATION_JSON_VALUE)
     public CommonResponse<Void> logout(@Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt) {
