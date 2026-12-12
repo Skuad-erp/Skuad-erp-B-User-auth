@@ -118,7 +118,8 @@ class SecurityConfigTest {
     @Test
     @DisplayName("공개하지 않은 운영 경로와 인증 API GET 요청의 차단")
     void 공개하지_않은_운영_경로와_인증_API_GET_요청의_차단() throws Exception {
-        for (String path : new String[]{"/actuator/info", "/actuator/health/db", "/api/auth/app/login", "/api/auth/app/refresh"}) {
+        for (String path : new String[]{"/actuator/info", "/actuator/health/db", "/api/auth/app/login", "/api/auth/app/refresh",
+                "/api/auth/web/login", "/api/auth/web/refresh"}) {
             mockMvc.perform(get(path))
                     .andExpect(status().isUnauthorized());
         }
@@ -201,7 +202,8 @@ class SecurityConfigTest {
     @DisplayName("PENDING 허용 경로의 HTTP 메서드 제한과 공개 경로 유지")
     void PENDING_허용_경로의_HTTP_메서드_제한과_공개_경로_유지() throws Exception {
         String token = accessToken(UserRole.ADMIN, UserStatus.PENDING);
-        for (String path : new String[]{"/api/auth/app/logout", "/api/auth/app/password"}) {
+        for (String path : new String[]{"/api/auth/app/logout", "/api/auth/app/password",
+                "/api/auth/web/logout", "/api/auth/web/password"}) {
             mockMvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.error.code").value("AUTH_PASSWORD_CHANGE_REQUIRED"));

@@ -2,6 +2,7 @@ package com.skuad.user.global.config;
 
 import com.skuad.user.global.security.SecurityExceptionHandler;
 import jakarta.servlet.DispatcherType;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -24,6 +25,7 @@ import org.springframework.security.web.util.matcher.RequestMatcher;
 
 // 보안 기본 설정 (공개 경로, 무상태 요청, 인증 및 권한 오류 응답)
 @Configuration
+@EnableConfigurationProperties(RefreshTokenCookieProperties.class)
 public class SecurityConfig {
 
     // 비밀번호 해시 도구: 계정 비밀번호의 BCrypt 해시 저장과 일치 검증
@@ -62,7 +64,9 @@ public class SecurityConfig {
                 PathPatternRequestMatcher.pathPattern("/v3/api-docs/**"),
                 PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/oauth2/jwks"),
                 PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/auth/app/login"),
-                PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/auth/app/refresh")
+                PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/auth/app/refresh"),
+                PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/auth/web/login"),
+                PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/auth/web/refresh")
         );
     }
 
@@ -92,7 +96,7 @@ public class SecurityConfig {
             JwtAuthenticationConverter jwtAuthenticationConverter // role 권한 변환 객체
     ) throws Exception {
         http
-                // 쿠키 기반 인증을 사용하지 않으므로 CSRF 보호 비활성화
+                // CSRF 보호 비활성화: SameSite=Strict 쿠키, X-Client 헤더 검증, Gateway의 허용 Origin 제한 적용
                 .csrf(csrf -> csrf.disable())
 
                 // 인증 정보를 HTTP 세션에 저장하지 않는 무상태 요청 처리
@@ -118,6 +122,8 @@ public class SecurityConfig {
                         // PENDING에 허용할 보호 요청은 경로와 HTTP 메서드를 함께 지정
                         .requestMatchers(HttpMethod.POST, "/api/auth/app/logout").authenticated()
                         .requestMatchers(HttpMethod.PATCH, "/api/auth/app/password").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/web/logout").authenticated()
+                        .requestMatchers(HttpMethod.PATCH, "/api/auth/web/password").authenticated()
                         // 인증 여부와 계정 상태를 별도로 검사하여 미인증 요청 및 PENDING 계정 업무 접근 차단
                         .anyRequest().access(AuthorizationManagers.allOf(
                                 AuthenticatedAuthorizationManager.authenticated(),

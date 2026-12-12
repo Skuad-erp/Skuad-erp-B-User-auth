@@ -15,7 +15,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasItems;
+import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -47,7 +51,8 @@ class SwaggerConfigTest {
                 .andExpect(jsonPath("$.paths['/oauth2/jwks'].get").exists())
                 .andExpect(jsonPath("$.paths['/oauth2/jwks'].get.security").doesNotExist())
                 .andExpect(jsonPath("$.tags[0].name").value("인증 (앱)"))
-                .andExpect(jsonPath("$.tags[1].name").value("공개키"))
+                .andExpect(jsonPath("$.tags[1].name").value("인증 (웹)"))
+                .andExpect(jsonPath("$.tags[2].name").value("공개키"))
                 .andExpect(jsonPath("$.security").doesNotExist())
                 .andExpect(jsonPath("$.success").doesNotExist());
     }
@@ -190,6 +195,38 @@ class SwaggerConfigTest {
                 .andExpect(jsonPath("$.paths['/api/auth/refresh']").doesNotExist())
                 .andExpect(jsonPath("$.paths['/api/auth/logout']").doesNotExist())
                 .andExpect(jsonPath("$.paths['/api/auth/password']").doesNotExist());
+    }
+
+    // 웹 인증 API의 X-Client 헤더, 재발급 쿠키 파라미터, 인증 표시와 Refresh 토큰 제외 응답 확인
+    @Test
+    @DisplayName("웹 인증 API의 헤더, 쿠키와 응답 명세")
+    void 웹_인증_API의_헤더_쿠키와_응답_명세() throws Exception {
+        String login = "$.paths['/api/auth/web/login'].post";
+        String refresh = "$.paths['/api/auth/web/refresh'].post";
+        String logout = "$.paths['/api/auth/web/logout'].post";
+        String password = "$.paths['/api/auth/web/password'].patch";
+        String schema = "$.components.schemas.WebAuthResponse";
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(login + ".parameters[?(@.name == 'X-Client')].required").value(contains(true)))
+                .andExpect(jsonPath(login + ".parameters[?(@.name == 'X-Client')].in").value(contains("header")))
+                .andExpect(jsonPath(login + ".security").doesNotExist())
+                .andExpect(jsonPath(login + ".responses['200'].headers['Set-Cookie']").exists())
+                .andExpect(jsonPath(refresh + ".parameters[?(@.name == 'X-Client')].required").value(contains(true)))
+                .andExpect(jsonPath(refresh + ".parameters[?(@.in == 'cookie')]", hasSize(1)))
+                .andExpect(jsonPath(refresh + ".parameters[?(@.in == 'cookie')].name")
+                        .value(contains("skuad_refresh_token")))
+                .andExpect(jsonPath(refresh + ".parameters[?(@.in == 'cookie')].required").value(contains(true)))
+                .andExpect(jsonPath(refresh + ".requestBody").doesNotExist())
+                .andExpect(jsonPath(refresh + ".security").doesNotExist())
+                .andExpect(jsonPath(logout + ".parameters[?(@.name == 'X-Client')].required").value(contains(true)))
+                .andExpect(jsonPath(logout + ".security[0].bearerAuth").isArray())
+                .andExpect(jsonPath(logout + ".requestBody").doesNotExist())
+                .andExpect(jsonPath(password + ".parameters[?(@.name == 'X-Client')].required").value(contains(true)))
+                .andExpect(jsonPath(password + ".security[0].bearerAuth").isArray())
+                .andExpect(jsonPath(schema + ".properties.refreshToken").doesNotExist())
+                .andExpect(jsonPath(schema + ".properties.refreshTokenExpiresAt").exists())
+                .andExpect(jsonPath(schema + ".required", not(hasItem("refreshToken"))));
     }
 
     // 정렬 기준에 없는 테스트용 태그 사이의 기존 순서 유지 확인

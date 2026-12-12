@@ -30,7 +30,7 @@ import java.util.Set;
 public class SwaggerConfig {
 
     // Swagger 태그 표시 순서 (새 태그는 기능 흐름에 맞는 위치에 추가)
-    private static final List<String> TAG_ORDER = List.of("인증 (앱)", "공개키", "내부 인증");
+    private static final List<String> TAG_ORDER = List.of("인증 (앱)", "인증 (웹)", "공개키", "내부 인증");
 
     // 공통 응답의 data와 error 필드에 null 허용 조건 추가
     @Bean
