@@ -21,6 +21,7 @@
 | `AUTH_ISSUER_URI` | `http://user-auth:8080`, 토큰 발급과 검증에 공통 적용 |
 | `AUTH_PRIVATE_KEY` | 2048비트 이상 RSA 개인키, PKCS#8 DER 형식의 Base64 인코딩 값 |
 | `*_CLIENT_SECRET` | 서비스별 client 비밀값, 5개 모두 필수 ([.env.example](.env.example) 참고) |
+| `AUTH_REFRESH_COOKIE_SECURE` | 웹 Refresh 쿠키의 Secure 속성. `true`(기본값), HTTPS 적용 전 HTTP 개발 서버에서만 `false`(테스트 계정만 사용) |
 
 - 초기 계정: ADMIN 포함 8명, `ACTIVE`, 비밀번호 변경 의무 없음
 - 재실행: 기존 계정 정보 유지, 누락 계정만 생성
@@ -51,6 +52,17 @@ openssl rand -hex 32
 
 - 개인 로컬 개발 환경에서만 Refresh 토큰 유효기간 변경 가능 (예: `REFRESH_TOKEN_TTL=30d`)
 
+## 인증 API
+
+| 클라이언트 | 경로 | Refresh 토큰 전달 |
+| --- | --- | --- |
+| 모바일 앱 | `/api/auth/app/login`, `/refresh`, `/logout`, `/password` | 요청과 응답 본문 |
+| 웹 | `/api/auth/web/login`, `/refresh`, `/logout`, `/password` | httpOnly 쿠키 `skuad_refresh_token` |
+
+- 웹 요청: `X-Client: web` 헤더와 `credentials: 'include'` 필수, 응답 본문에 Refresh 토큰 미포함
+- 쿠키 변경: 로그인, 재발급, 비밀번호 변경 성공 시 교체, 로그아웃 성공 시 삭제, 오류 응답은 변경 없음
+- 쿠키 전송 조건: `SameSite=Strict`로 Gateway와 같은 사이트의 요청에만 전송. 로컬 웹 개발은 Vite 개발 서버의 프록시로 Gateway 호출
+
 ## 로컬 이미지 빌드와 실행
 
 ### DB 준비
@@ -79,6 +91,7 @@ docker run --rm --network skuad-user-local --env-file .env -p 127.0.0.1:18081:80
 - 포트 연결: 호스트 `18081` → 컨테이너 `8080`, 충돌 시 호스트 포트만 변경
 - 환경변수 설정: `--env-file .env`를 통해 컨테이너에 환경변수 주입
 - 기동 확인: [헬스 체크](http://localhost:18081/actuator/health)의 HTTP 200과 `status: "UP"`
+- API 문서: [Swagger](http://localhost:18081/swagger-ui.html)
 - 로그 확인: 실행 터미널
 - 애플리케이션 종료: `Ctrl+C`, 종료 후 애플리케이션 컨테이너 자동 제거
 - DB 종료: `docker stop skuad-user-db`, 볼륨에 데이터 유지

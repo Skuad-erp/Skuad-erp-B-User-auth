@@ -47,7 +47,7 @@ public class GlobalExceptionHandler {
     // === 1. 예외 처리 메서드: 예외 종류에 따라 HTTP 오류 응답 생성 ===
 
     // MVC의 인증과 권한 예외를 일반 500 응답으로 바꾸지 않고 Security 필터에 다시 전달
-    // 원래 예외를 그대로 던지면 MVC의 다른 처리기를 거쳐 Security가 401 또는 403으로 처리
+    // 원래 예외를 그대로 던지면 Security가 401 또는 403으로 처리
     @ExceptionHandler({AuthenticationException.class, AccessDeniedException.class})
     public void handleSecurity(RuntimeException e) {
         throw e;
