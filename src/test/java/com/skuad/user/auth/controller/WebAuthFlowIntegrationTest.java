@@ -24,6 +24,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -92,6 +93,8 @@ class WebAuthFlowIntegrationTest {
     @DisplayName("웹 로그인, 쿠키 재발급, 이전 쿠키 거부와 로그아웃의 세션 연결")
     void 웹_로그인_쿠키_재발급_이전_쿠키_거부와_로그아웃의_세션_연결() throws Exception {
         // 1. 로그인: 쿠키 발급과 세션 생성
+        // Max-Age 상한 기준 시각: 쿠키 발급 시각은 요청 전 시각 이후
+        Instant beforeLogin = Instant.now();
         MvcResult login = mockMvc.perform(post("/api/auth/web/login").header("X-Client", "web")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"employeeNumber\":\"BR902\",\"password\":\"Example123!\"}"))
@@ -103,8 +106,8 @@ class WebAuthFlowIntegrationTest {
         String firstToken = cookieValue(login);
         Map<String, Object> firstSession = session();
         long maxAge = Long.parseLong(find(MAX_AGE, login.getResponse().getHeader(HttpHeaders.SET_COOKIE)));
-        long untilExpiry = ((Timestamp) firstSession.get("expires_at")).toInstant().getEpochSecond()
-                - Instant.now().getEpochSecond();
+        long untilExpiry = Duration.between(beforeLogin, ((Timestamp) firstSession.get("expires_at")).toInstant())
+                .getSeconds();
         assertThat(firstToken).isNotBlank();
         assertThat(maxAge).isPositive().isLessThanOrEqualTo(untilExpiry);
 
