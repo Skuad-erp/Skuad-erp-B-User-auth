@@ -1,8 +1,12 @@
 package com.skuad.user.global.exception;
 
+import lombok.Getter;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 
 // 공통 API 오류 Enum (HTTP 상태, 기본 안내 문구)
+@Getter
+@RequiredArgsConstructor
 public enum ErrorCode {
 
     // 요청 값의 검증 조건 위반
@@ -50,24 +54,9 @@ public enum ErrorCode {
     // 반환값 검증 실패 또는 예상하지 못한 서버 오류
     INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류가 발생했습니다.");
 
-    // 오류별 HTTP 상태
+    // HTTP 상태: 오류 응답의 상태 코드
     private final HttpStatus status;
-    // 오류별 기본 안내 문구
+
+    // 기본 안내 문구: 오류 응답의 message에 사용
     private final String message;
-
-    // 생성자: 오류별 HTTP 상태와 기본 안내 문구 초기화
-    ErrorCode(HttpStatus status, String message) {
-        this.status = status;
-        this.message = message;
-    }
-
-    // getter: 오류 응답에 사용할 HTTP 상태 조회
-    public HttpStatus getStatus() {
-        return status;
-    }
-
-    // getter: 사용자에게 표시할 기본 안내 문구 조회
-    public String getMessage() {
-        return message;
-    }
 }

@@ -1,5 +1,6 @@
 package com.skuad.user.auth.security;
 
+import lombok.RequiredArgsConstructor;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
@@ -10,6 +11,7 @@ import java.time.Clock;
 import java.util.List;
 
 // 백엔드 서비스 토큰의 JWT Validator(검증기): User/Auth 대상 토큰의 필수 클레임과 값 검사
+@RequiredArgsConstructor
 public class ServiceJwtValidator implements OAuth2TokenValidator<Jwt> {
 
     // User/Auth 대상 토큰의 aud, scope 허용값: ["user-auth"]
@@ -24,11 +26,6 @@ public class ServiceJwtValidator implements OAuth2TokenValidator<Jwt> {
 
     // Clock: 토큰 만료 시각과 현재 UTC 시각 비교
     private final Clock clock;
-
-    // 생성자: 만료 판정에 사용할 Clock 설정
-    public ServiceJwtValidator(Clock clock) {
-        this.clock = clock;
-    }
 
     // 호출 서비스 식별자와 수신 대상, 발급 및 만료 시각 검증
     @Override
