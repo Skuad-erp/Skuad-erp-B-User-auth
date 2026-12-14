@@ -2,8 +2,7 @@ package com.skuad.user.global.exception;
 
 import com.skuad.user.global.response.CommonResponse;
 import com.skuad.user.global.security.SecurityExceptionHandler;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.MessageSourceResolvable;
 import org.springframework.core.MethodParameter;
 import org.springframework.http.HttpHeaders;
@@ -36,13 +35,11 @@ import java.util.List;
 import java.util.Map;
 
 // API 요청 처리 중 발생한 예외를 종류별로 처리하고, HTTP 상태 코드와 공통 오류 응답을 클라이언트에 반환
+// @Slf4j(Lombok): 컴파일 시 이 클래스 이름으로 조회한 Logger를 log 필드로 생성
+// Logger(SLF4J 제공): 로그 남기는 도구
+@Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
-
-    // Logger(SLF4J 제공): 로그 남기는 도구 - 로그 구분(error/warn/info), 시간 및 클래스명 자동 기록 등 지원
-    // getLogger(GlobalExceptionHandler.class): 어느 클래스의 로그인지 표시하기 위해 해당 클래스 이름으로 Logger 조회
-    private static final Logger log = LoggerFactory
-            .getLogger(GlobalExceptionHandler.class);
 
     // === 1. 예외 처리 메서드: 예외 종류에 따라 HTTP 오류 응답 생성 ===
 
