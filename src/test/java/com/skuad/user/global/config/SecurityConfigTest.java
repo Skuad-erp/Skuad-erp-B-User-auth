@@ -22,6 +22,7 @@ import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.security.core.Authentication;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -40,6 +41,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -116,7 +118,8 @@ class SecurityConfigTest {
     @Test
     @DisplayName("공개하지 않은 운영 경로와 인증 API GET 요청의 차단")
     void 공개하지_않은_운영_경로와_인증_API_GET_요청의_차단() throws Exception {
-        for (String path : new String[]{"/actuator/info", "/actuator/health/db", "/api/auth/login", "/api/auth/refresh"}) {
+        for (String path : new String[]{"/actuator/info", "/actuator/health/db", "/api/auth/app/login", "/api/auth/app/refresh",
+                "/api/auth/web/login", "/api/auth/web/refresh"}) {
             mockMvc.perform(get(path))
                     .andExpect(status().isUnauthorized());
         }
@@ -199,13 +202,37 @@ class SecurityConfigTest {
     @DisplayName("PENDING 허용 경로의 HTTP 메서드 제한과 공개 경로 유지")
     void PENDING_허용_경로의_HTTP_메서드_제한과_공개_경로_유지() throws Exception {
         String token = accessToken(UserRole.ADMIN, UserStatus.PENDING);
-        for (String path : new String[]{"/api/auth/logout", "/api/auth/password"}) {
+        for (String path : new String[]{"/api/auth/app/logout", "/api/auth/app/password",
+                "/api/auth/web/logout", "/api/auth/web/password"}) {
             mockMvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.error.code").value("AUTH_PASSWORD_CHANGE_REQUIRED"));
         }
         mockMvc.perform(get("/oauth2/jwks").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk());
+    }
+
+    // 이전 인증 경로는 공개 대상에서 제외되어 토큰 없이는 401, 유효한 토큰으로는 API 없음 404
+    @Test
+    @DisplayName("이전 인증 경로의 미인증 401과 인증 404")
+    void 이전_인증_경로의_미인증_401과_인증_404() throws Exception {
+        for (String path : new String[]{"/api/auth/login", "/api/auth/refresh"}) {
+            mockMvc.perform(post(path))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.error.code").value("AUTH_ACCESS_TOKEN_INVALID"));
+        }
+
+        String bearer = "Bearer " + accessToken(UserRole.ADMIN, UserStatus.ACTIVE);
+        for (MockHttpServletRequestBuilder request : List.of(
+                post("/api/auth/login"),
+                post("/api/auth/refresh"),
+                post("/api/auth/logout"),
+                patch("/api/auth/password")
+        )) {
+            mockMvc.perform(request.header(HttpHeaders.AUTHORIZATION, bearer))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.error.code").value("ENDPOINT_NOT_FOUND"));
+        }
     }
 
     // DB 저장 없이 유효한 클레임을 가진 실제 서명 Access 토큰 생성

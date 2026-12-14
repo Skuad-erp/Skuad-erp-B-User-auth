@@ -38,6 +38,9 @@ app:
     private-key: ${AUTH_PRIVATE_KEY}
     # Refresh 토큰 유효기간: 12시간 (개인 로컬 개발에서만 변경)
     refresh-token-ttl: ${REFRESH_TOKEN_TTL:}
+    # 웹 Refresh 쿠키 Secure 속성 (HTTPS 적용 전 HTTP 개발 서버에서만 false)
+    refresh-cookie:
+      secure: ${AUTH_REFRESH_COOKIE_SECURE:true}
 
   # 백엔드 서비스 토큰 발급용 client 비밀값
   service-clients:

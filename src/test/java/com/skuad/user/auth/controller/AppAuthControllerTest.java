@@ -45,10 +45,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-// 로그인 요청 검증, 공개 접근과 공통 인증 응답 검증
-@WebMvcTest(AuthController.class)
+// 앱 인증 API의 요청 검증, 공개 접근과 공통 인증 응답 검증
+@WebMvcTest(AppAuthController.class)
 @Import({SecurityConfig.class, SecurityExceptionHandler.class, GlobalExceptionHandler.class})
-class AuthControllerTest {
+class AppAuthControllerTest {
 
     // HTTP 테스트 도구: 실제 MVC 요청과 SecurityFilterChain 연결 검증
     @Autowired
@@ -68,7 +68,7 @@ class AuthControllerTest {
     void 미인증_로그인과_인증_결과_및_캐시_방지() throws Exception {
         when(authService.login(any())).thenReturn(response());
 
-        mockMvc.perform(post("/api/auth/login")
+        mockMvc.perform(post("/api/auth/app/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"employeeNumber":" BR002 ","password":"Example123!"}
@@ -103,7 +103,7 @@ class AuthControllerTest {
     void 로그인의_기존_Access_헤더_무시(String authorization) throws Exception {
         when(authService.login(any())).thenReturn(response());
 
-        mockMvc.perform(post("/api/auth/login")
+        mockMvc.perform(post("/api/auth/app/login")
                         .header(HttpHeaders.AUTHORIZATION, authorization)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -119,7 +119,7 @@ class AuthControllerTest {
     @DisplayName("로그인 필드별 오류와 72바이트 안내")
     void 로그인_필드별_오류와_72바이트_안내() throws Exception {
         String password = "가".repeat(24) + "a";
-        mockMvc.perform(post("/api/auth/login")
+        mockMvc.perform(post("/api/auth/app/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"employeeNumber\":\" \",\"password\":\"" + password + "\"}"))
                 .andExpect(status().isBadRequest())
@@ -135,7 +135,7 @@ class AuthControllerTest {
     @DisplayName("로그인 사번 32자 초과의 요청 거부")
     void 로그인_사번_32자_초과의_요청_거부() throws Exception {
         String employeeNumber = "A".repeat(33);
-        mockMvc.perform(post("/api/auth/login")
+        mockMvc.perform(post("/api/auth/app/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"employeeNumber\":\"" + employeeNumber + "\",\"password\":\"Example123!\"}"))
                 .andExpect(status().isBadRequest())
@@ -152,7 +152,7 @@ class AuthControllerTest {
     void 로그인_실패의_공통_401과_인증_헤더() throws Exception {
         when(authService.login(any())).thenThrow(new BusinessException(ErrorCode.AUTH_LOGIN_FAILED));
 
-        mockMvc.perform(post("/api/auth/login")
+        mockMvc.perform(post("/api/auth/app/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"employeeNumber\":\"UNKNOWN\",\"password\":\"wrong\"}"))
                 .andExpect(status().isUnauthorized())
@@ -168,7 +168,7 @@ class AuthControllerTest {
     void 정지_계정의_공통_403과_안내() throws Exception {
         when(authService.login(any())).thenThrow(new BusinessException(ErrorCode.AUTH_ACCOUNT_SUSPENDED));
 
-        mockMvc.perform(post("/api/auth/login")
+        mockMvc.perform(post("/api/auth/app/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"employeeNumber\":\"BR002\",\"password\":\"Example123!\"}"))
                 .andExpect(status().isForbidden())
@@ -182,7 +182,7 @@ class AuthControllerTest {
     @DisplayName("재발급 공개 접근과 기존 Access 헤더 무시")
     void 재발급_공개_접근과_기존_Access_헤더_무시() throws Exception {
         when(authService.refresh(any())).thenReturn(response());
-        mockMvc.perform(post("/api/auth/refresh")
+        mockMvc.perform(post("/api/auth/app/refresh")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer expired-token")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"refreshToken\":\"test-refresh-token\"}"))
@@ -198,7 +198,7 @@ class AuthControllerTest {
     @ValueSource(strings = {"{}", "{\"refreshToken\":null}", "{\"refreshToken\":\" \"}"})
     @DisplayName("재발급 토큰 필수값 검증")
     void 재발급_토큰_필수값_검증(String body) throws Exception {
-        mockMvc.perform(post("/api/auth/refresh")
+        mockMvc.perform(post("/api/auth/app/refresh")
                         .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"))
@@ -213,7 +213,7 @@ class AuthControllerTest {
     @DisplayName("재발급 무효 토큰과 정지 계정 오류")
     void 재발급_무효_토큰과_정지_계정_오류(ErrorCode error) throws Exception {
         when(authService.refresh(any())).thenThrow(new BusinessException(error));
-        var result = mockMvc.perform(post("/api/auth/refresh")
+        var result = mockMvc.perform(post("/api/auth/app/refresh")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"refreshToken\":\"invalid\"}"))
                 .andExpect(status().is(error.getStatus().value()))
                 .andExpect(jsonPath("$.error.code").value(error.name()))
@@ -232,7 +232,7 @@ class AuthControllerTest {
         Jwt jwt = Jwt.withTokenValue("pending-token").header("alg", "RS256")
                 .subject("BR002").claim("sid", 42L).claim("status", "PENDING").build();
         when(jwtDecoder.decode("pending-token")).thenReturn(jwt);
-        mockMvc.perform(post("/api/auth/logout").header(HttpHeaders.AUTHORIZATION, "Bearer pending-token"))
+        mockMvc.perform(post("/api/auth/app/logout").header(HttpHeaders.AUTHORIZATION, "Bearer pending-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data").value(nullValue()));
@@ -248,7 +248,7 @@ class AuthControllerTest {
         when(jwtDecoder.decode("access-token")).thenReturn(jwt);
         doThrow(new BusinessException(ErrorCode.AUTH_ACCESS_TOKEN_INVALID))
                 .when(authService).logout("BR002", 42L);
-        mockMvc.perform(post("/api/auth/logout").header(HttpHeaders.AUTHORIZATION, "Bearer access-token"))
+        mockMvc.perform(post("/api/auth/app/logout").header(HttpHeaders.AUTHORIZATION, "Bearer access-token"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer error=\"invalid_token\""))
                 .andExpect(jsonPath("$.error.code").value("AUTH_ACCESS_TOKEN_INVALID"));
@@ -258,9 +258,9 @@ class AuthControllerTest {
     @Test
     @DisplayName("로그아웃 미인증 및 만료 토큰 거부")
     void 로그아웃_미인증_및_만료_토큰_거부() throws Exception {
-        mockMvc.perform(post("/api/auth/logout")).andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/auth/app/logout")).andExpect(status().isUnauthorized());
         when(jwtDecoder.decode("expired-token")).thenThrow(new BadJwtException("테스트 만료"));
-        mockMvc.perform(post("/api/auth/logout").header(HttpHeaders.AUTHORIZATION, "Bearer expired-token"))
+        mockMvc.perform(post("/api/auth/app/logout").header(HttpHeaders.AUTHORIZATION, "Bearer expired-token"))
                 .andExpect(status().isUnauthorized());
         verifyNoInteractions(authService);
     }
@@ -274,7 +274,7 @@ class AuthControllerTest {
                 .subject("BR002").claim("sid", 42L).claim("status", accountStatus.name()).build();
         when(jwtDecoder.decode("change-token")).thenReturn(jwt);
         when(authService.changePassword(any(), anyLong(), any())).thenReturn(response());
-        mockMvc.perform(patch("/api/auth/password")
+        mockMvc.perform(patch("/api/auth/app/password")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer change-token")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -311,7 +311,7 @@ class AuthControllerTest {
         Jwt jwt = Jwt.withTokenValue("change-token").header("alg", "RS256")
                 .subject("BR002").claim("sid", 42L).claim("status", "PENDING").build();
         when(jwtDecoder.decode("change-token")).thenReturn(jwt);
-        mockMvc.perform(patch("/api/auth/password")
+        mockMvc.perform(patch("/api/auth/app/password")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer change-token")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -339,7 +339,7 @@ class AuthControllerTest {
                         "newPasswordConfirm", "새 비밀번호가 일치하지 않습니다."
                 ))
                 : new BusinessException(error));
-        var result = mockMvc.perform(patch("/api/auth/password")
+        var result = mockMvc.perform(patch("/api/auth/app/password")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer change-token")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -363,9 +363,9 @@ class AuthControllerTest {
     @Test
     @DisplayName("비밀번호 변경의 미인증 및 무효 토큰 거부")
     void 비밀번호_변경의_미인증_및_무효_토큰_거부() throws Exception {
-        mockMvc.perform(patch("/api/auth/password")).andExpect(status().isUnauthorized());
+        mockMvc.perform(patch("/api/auth/app/password")).andExpect(status().isUnauthorized());
         when(jwtDecoder.decode("expired-token")).thenThrow(new BadJwtException("테스트 만료"));
-        mockMvc.perform(patch("/api/auth/password").header(HttpHeaders.AUTHORIZATION, "Bearer expired-token"))
+        mockMvc.perform(patch("/api/auth/app/password").header(HttpHeaders.AUTHORIZATION, "Bearer expired-token"))
                 .andExpect(status().isUnauthorized());
         verifyNoInteractions(authService);
     }
