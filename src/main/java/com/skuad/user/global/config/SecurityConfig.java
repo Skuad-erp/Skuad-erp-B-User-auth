@@ -96,7 +96,7 @@ public class SecurityConfig {
             JwtAuthenticationConverter jwtAuthenticationConverter // role 권한 변환 객체
     ) throws Exception {
         http
-                // CSRF 보호 비활성화: SameSite=Strict 쿠키, X-Client 헤더 검증, Gateway의 허용 Origin 제한 적용
+                // CSRF 보호 비활성화: Access 토큰은 CSRF 대상 X, Refresh 쿠키(웹)는 SameSite=Strict와 X-Client 헤더 검증으로 방어
                 .csrf(csrf -> csrf.disable())
 
                 // 인증 정보를 HTTP 세션에 저장하지 않는 무상태 요청 처리
