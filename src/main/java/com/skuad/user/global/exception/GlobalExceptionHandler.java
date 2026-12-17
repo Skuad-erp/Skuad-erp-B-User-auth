@@ -81,10 +81,16 @@ public class GlobalExceptionHandler {
         );
     }
 
-    // MethodArgumentNotValidException: 요청 DTO의 필드 검증 실패 처리
+    // MethodArgumentNotValidException: 요청 DTO의 타입 변환과 필드 검증 실패 처리
     // @Valid로 검사한 DTO의 필드가 @NotBlank, @NotNull 등의 검증 조건을 위반한 경우 HTTP 400 반환
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<CommonResponse<Void>> handleValidation(MethodArgumentNotValidException e) {
+        // 숫자 등 요청 값의 타입 변환 실패는 검증 조건 위반과 구분
+        if (e.getBindingResult().getFieldErrors().stream()
+                .anyMatch(FieldError::isBindingFailure)) {
+            return toResponse(ErrorCode.REQUEST_INVALID_FORMAT);
+        }
+
         // 필드명과 오류 메시지를 저장할 Map 생성
         Map<String, String> details = new LinkedHashMap<>();
 

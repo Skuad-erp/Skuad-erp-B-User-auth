@@ -22,6 +22,7 @@ import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -292,6 +293,19 @@ class GlobalExceptionHandlerTest {
                 .andExpect(content().string(not(containsString("내부 인증 정보"))));
     }
 
+    // 모델 바인딩의 숫자 변환 실패와 정상 변환 후 범위 위반 구분
+    @Test
+    @DisplayName("모델 바인딩 형식 오류와 검증 오류 구분")
+    void 모델_바인딩_형식_오류와_검증_오류_구분() throws Exception {
+        mockMvc.perform(get("/test/errors/query").param("page", "abc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("REQUEST_INVALID_FORMAT"));
+        mockMvc.perform(get("/test/errors/query").param("page", "0"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.error.details.page").exists());
+    }
+
     // === 2. 예외 재현용 Controller ===
 
     // @TestComponent: 테스트에서만 등록하는 Controller
@@ -299,6 +313,12 @@ class GlobalExceptionHandlerTest {
     @RestController
     @RequestMapping("/test/errors")
     static class TestController {
+
+        // 모델 속성의 타입 변환 실패와 입력 검증 재현: GET /test/errors/query
+        @GetMapping("/query")
+        public CommonResponse<Void> query(@Valid @ModelAttribute TestQuery request) {
+            return CommonResponse.noData();
+        }
 
         // 서비스에서 예상한 오류 발생 (기본 message, details는 null)
         @GetMapping("/business")
@@ -376,6 +396,10 @@ class GlobalExceptionHandlerTest {
     }
 
     // === 3. 요청 본문 검증용 DTO ===
+
+    // 숫자 타입의 모델 바인딩과 최솟값 검증용 입력
+    record TestQuery(@Min(value = 1, message = "페이지 번호는 1 이상이어야 합니다.") Integer page) {
+    }
 
     // name과 employeeNumber 각각의 @NotBlank 오류를 재현하기 위한 요청 데이터
     record TestRequest(
