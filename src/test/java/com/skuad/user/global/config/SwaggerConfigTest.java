@@ -52,7 +52,8 @@ class SwaggerConfigTest {
                 .andExpect(jsonPath("$.paths['/oauth2/jwks'].get.security").doesNotExist())
                 .andExpect(jsonPath("$.tags[0].name").value("인증 (앱)"))
                 .andExpect(jsonPath("$.tags[1].name").value("인증 (웹)"))
-                .andExpect(jsonPath("$.tags[2].name").value("공개키"))
+                .andExpect(jsonPath("$.tags[2].name").value("사용자 관리"))
+                .andExpect(jsonPath("$.tags[3].name").value("공개키"))
                 .andExpect(jsonPath("$.security").doesNotExist())
                 .andExpect(jsonPath("$.success").doesNotExist());
     }
@@ -227,6 +228,29 @@ class SwaggerConfigTest {
                 .andExpect(jsonPath(schema + ".properties.refreshToken").doesNotExist())
                 .andExpect(jsonPath(schema + ".properties.refreshTokenExpiresAt").exists())
                 .andExpect(jsonPath(schema + ".required", not(hasItem("refreshToken"))));
+    }
+
+    // 사용자 조회 입력의 기본값, 허용값과 상세 응답의 null 및 필수 필드 검증
+    @Test
+    @DisplayName("사용자 조회 API의 입력과 응답 명세")
+    void 사용자_조회_API의_입력과_응답_명세() throws Exception {
+        String list = "$.paths['/api/users'].get";
+        String detail = "$.components.schemas.UserDetailResponse";
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/users/me'].get.security[0].bearerAuth").isArray())
+                .andExpect(jsonPath("$.paths['/api/users/{employeeNumber}'].get.responses['404']").exists())
+                .andExpect(jsonPath(list + ".security[0].bearerAuth").isArray())
+                .andExpect(jsonPath(list + ".responses['400'].content['application/json'].examples.REQUEST_INVALID_FORMAT").exists())
+                .andExpect(jsonPath(list + ".parameters[?(@.name == 'page')].schema.default").value(contains(1)))
+                .andExpect(jsonPath(list + ".parameters[?(@.name == 'size')].schema.default").value(contains(20)))
+                .andExpect(jsonPath(list + ".parameters[?(@.name == 'sort')].schema.default").value(contains("employeeNumber")))
+                .andExpect(jsonPath(list + ".parameters[?(@.name == 'role')].schema.enum").exists())
+                .andExpect(jsonPath(list + ".parameters[?(@.name == 'sizeAllowed')]").isEmpty())
+                .andExpect(jsonPath(detail + ".required").value(hasItems("position", "lastLoginAt", "passwordChangedAt")))
+                .andExpect(jsonPath(detail + ".properties.position.type").value(hasItems("string", "null")))
+                .andExpect(jsonPath(detail + ".properties.createdAt.format").value("date"))
+                .andExpect(jsonPath(detail + ".properties.passwordHash").doesNotExist());
     }
 
     // 정렬 기준에 없는 테스트용 태그 사이의 기존 순서 유지 확인

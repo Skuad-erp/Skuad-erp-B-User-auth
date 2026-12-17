@@ -3,6 +3,7 @@ package com.skuad.user.user.repository;
 import com.skuad.user.user.domain.User;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -10,7 +11,7 @@ import org.springframework.data.repository.query.Param;
 import java.util.Optional;
 
 // 사용자 계정 Repository (계정 저장, 사번 기준 조회)
-public interface UserRepository extends JpaRepository<User, Long> {
+public interface UserRepository extends JpaRepository<User, Long>, JpaSpecificationExecutor<User> {
 
     // 사번으로 사용자 계정 조회 (없으면 빈 Optional 반환)
     Optional<User> findByEmployeeNumber(String employeeNumber);

@@ -9,6 +9,9 @@ import org.springframework.http.HttpMethod;
 import org.springframework.security.authorization.AuthenticatedAuthorizationManager;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.authorization.AuthorizationManagers;
+import org.springframework.security.authorization.AuthorizationManager;
+import org.springframework.security.authorization.AuthorityAuthorizationManager;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -95,6 +98,33 @@ public class SecurityConfig {
             BearerTokenResolver bearerTokenResolver,    // Bearer 토큰 추출 객체
             JwtAuthenticationConverter jwtAuthenticationConverter // role 권한 변환 객체
     ) throws Exception {
+        // 인증과 PENDING 차단을 사용자 조회 및 기존 보호 요청에 공통 적용
+
+        // 인증과 PENDING 차단을 사용자 조회 및 기존 보호 요청에 공통 적용
+        // AuthorizationManager: 특정 요청에 대한 접근 허용 여부 판단 (Spring Security)
+        AuthorizationManager<RequestAuthorizationContext> activeUser =
+                // 두 조건을 모두 통과해야 접근 허용
+                AuthorizationManagers.allOf(
+                        // 첫 번째 조건: 인증 여부 검사
+                        AuthenticatedAuthorizationManager.authenticated(),
+
+                        // 두 번째 조건: 계정 상태 검사
+                        (authentication, context) -> {
+                            // JWT 기반 인증 객체가 아니면 계정 상태 검사 생략
+                            if (!(authentication.get() instanceof JwtAuthenticationToken token)) {
+                                return new AuthorizationDecision(true);
+                            }
+                            // JWT에서 계정 상태 조회
+                            String status = token.getToken().getClaimAsString("status");
+                            // PENDING 계정이면 접근 거부
+                            if ("PENDING".equals(status)) {
+                                return new AuthorizationDecision(false);
+                            }
+                            // PENDING 계정이 아니면 접근 허용
+                            return new AuthorizationDecision(true);
+                        }
+                );
+
         http
                 // CSRF 보호 비활성화: Access 토큰은 CSRF 대상 X, Refresh 쿠키(웹)는 SameSite=Strict와 X-Client 헤더 검증으로 방어
                 .csrf(csrf -> csrf.disable())
@@ -124,14 +154,17 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PATCH, "/api/auth/app/password").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/auth/web/logout").authenticated()
                         .requestMatchers(HttpMethod.PATCH, "/api/auth/web/password").authenticated()
+                        // 본인 조회를 ADMIN 전용 경로보다 먼저 적용 (Spring Security: 위에서부터 경로 검사, 처음 일치하는 인가 규칙 적용)
+                        // - 본인 정보 조회: 두 조건만 충족하면 가능 (인증됨/PENDING 아님)
+                        .requestMatchers(HttpMethod.GET, "/api/users/me").access(activeUser)
+                        // - ADMIN 전용 사용자 관리 API: 두 가지 인가 조건 충족(인증됨/PENDING 아님 + ADMIN)
+                        .requestMatchers("/api/users", "/api/users/**").access(AuthorizationManagers.allOf(
+                                activeUser,
+                                AuthorityAuthorizationManager.hasRole("ADMIN")
+                        ))
+                        // 나머지 보호 API: 공통 접근 조건 적용
                         // 인증 여부와 계정 상태를 별도로 검사하여 미인증 요청 및 PENDING 계정 업무 접근 차단
-                        .anyRequest().access(AuthorizationManagers.allOf(
-                                AuthenticatedAuthorizationManager.authenticated(),
-                                (authentication, context) -> new AuthorizationDecision(
-                                        !(authentication.get() instanceof JwtAuthenticationToken token)
-                                                || !"PENDING".equals(token.getToken().getClaimAsString("status"))
-                                )
-                        )))
+                        .anyRequest().access(activeUser))
 
                 // 인증 실패와 권한 부족을 공통 JSON 오류로 반환
                 .exceptionHandling(exception -> exception
