@@ -41,7 +41,7 @@ public record AuthResponse(
         UserInfo user
 ) {
 
-    // 실제 발급 결과와 사용자에서 해시를 제외한 인증 응답 생성
+    // 실제 발급 결과와 사용자를 인증 응답으로 변환 (해시 제외)
     public static AuthResponse of(
             User user,
             Jwt accessToken,

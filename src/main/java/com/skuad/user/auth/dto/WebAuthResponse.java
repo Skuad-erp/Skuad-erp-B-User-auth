@@ -33,7 +33,7 @@ public record WebAuthResponse(
         AuthResponse.UserInfo user
 ) {
 
-    // 공통 인증 결과에서 Refresh 토큰 원문만 제외한 웹 응답 생성
+    // 공통 인증 결과를 웹 인증 응답으로 변환 (Refresh 토큰 원문 제외)
     public static WebAuthResponse from(AuthResponse auth) {
         return new WebAuthResponse(
                 auth.tokenType(),
