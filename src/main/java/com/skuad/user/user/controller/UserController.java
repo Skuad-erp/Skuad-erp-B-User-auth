@@ -2,9 +2,12 @@ package com.skuad.user.user.controller;
 
 import com.skuad.user.global.response.CommonResponse;
 import com.skuad.user.global.response.ListResponse;
+import com.skuad.user.user.dto.UserCreateRequest;
+import com.skuad.user.user.dto.UserCreateResponse;
 import com.skuad.user.user.dto.UserDetailResponse;
 import com.skuad.user.user.dto.UserSearchRequest;
 import com.skuad.user.user.dto.UserSummaryResponse;
+import com.skuad.user.user.service.UserCommandService;
 import com.skuad.user.user.service.UserQueryService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -18,12 +21,17 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springdoc.core.annotations.ParameterObject;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 // 본인 정보와 ADMIN 전용 사용자 관리 API
@@ -35,6 +43,9 @@ public class UserController {
 
     // 사용자 조회 서비스: 본인 정보와 조건별 사용자 조회
     private final UserQueryService userQueryService;
+
+    // 사용자 등록 서비스: 역할과 소속 확인, 비밀번호 발급과 저장
+    private final UserCommandService userCommandService;
 
     // 본인 정보 조회: GET /api/users/me
     @Operation(
@@ -265,6 +276,121 @@ public class UserController {
     ) {
         return CommonResponse.success(                      // 2. 공통 성공 응답 반환
                 userQueryService.getUser(employeeNumber)    // 1. 요청 경로의 사번으로 사용자 상세 정보 조회
+        );
+    }
+
+    // 사용자 등록: POST /api/users
+    @Operation(
+            summary = "사용자 등록",
+            description = """
+                    - ACTIVE ADMIN만 허용, 발급 방식과 관계없이 PENDING과 강제 비밀번호 변경 의무로 등록
+                    - 본사 역할은 소속 HQ, 지점 역할은 Inventory로 확인한 활성 지점의 정규 코드로 저장
+                    - AUTO는 임시 비밀번호 원문을 이 응답에서만 1회 반환, MANUAL은 temporaryPassword null
+                    - Inventory 확인 실패(503)는 등록하지 않으며 잠시 후 다시 시도
+                    """,
+            security = @SecurityRequirement(name = "bearerAuth")
+    )
+    @ApiResponse(
+            responseCode = "201",
+            description = "사용자 등록 성공",
+            useReturnTypeSchema = true,
+            headers = @Header(name = "Cache-Control", schema = @Schema(type = "string", example = "no-store")),
+            content = @Content(
+                    mediaType = "application/json",
+                    examples = {
+                            @ExampleObject(name = "AUTO", value = """
+                                    {"success":true,"data":{"employeeNumber":"BR006","status":"PENDING",
+                                    "passwordChangeRequired":true,"temporaryPassword":"Ab3dEf7hJk9m"},"error":null}
+                                    """),
+                            @ExampleObject(name = "MANUAL", value = """
+                                    {"success":true,"data":{"employeeNumber":"BR006","status":"PENDING",
+                                    "passwordChangeRequired":true,"temporaryPassword":null},"error":null}
+                                    """)
+                    }
+            )
+    )
+    @ApiResponse(
+            responseCode = "400",
+            description = "VALIDATION_ERROR: 입력값, 사번 접두어, 발급 방식과 비밀번호 조건 위반, "
+                    + "USER_EMPLOYEE_NUMBER_DUPLICATED: 사번 중복, USER_ROLE_TENANCY_MISMATCH: 역할과 소속 불일치, "
+                    + "USER_TENANCY_INVALID: 없는 지점, 비활성 지점 또는 본사 창고 코드",
+            content = @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CommonResponse.class),
+                    examples = {
+                            @ExampleObject(name = "VALIDATION_ERROR", value = """
+                                    {"success":false,"data":null,"error":{"code":"VALIDATION_ERROR",
+                                    "message":"요청 값이 올바르지 않습니다.","details":{"password":"자동 발급에서는 비밀번호를 입력하지 않습니다."}}}
+                                    """),
+                            @ExampleObject(name = "USER_EMPLOYEE_NUMBER_DUPLICATED", value = """
+                                    {"success":false,"data":null,"error":{"code":"USER_EMPLOYEE_NUMBER_DUPLICATED",
+                                    "message":"이미 사용 중인 사번입니다.","details":null}}
+                                    """),
+                            @ExampleObject(name = "USER_ROLE_TENANCY_MISMATCH", value = """
+                                    {"success":false,"data":null,"error":{"code":"USER_ROLE_TENANCY_MISMATCH",
+                                    "message":"역할과 소속이 일치하지 않습니다.","details":null}}
+                                    """),
+                            @ExampleObject(name = "USER_TENANCY_INVALID", value = """
+                                    {"success":false,"data":null,"error":{"code":"USER_TENANCY_INVALID",
+                                    "message":"사용할 수 없는 소속입니다.","details":null}}
+                                    """)
+                    }
+            )
+    )
+    @ApiResponse(
+            responseCode = "401",
+            description = "AUTH_ACCESS_TOKEN_INVALID: Access 토큰 누락 또는 오류",
+            headers = @Header(name = "WWW-Authenticate", schema = @Schema(type = "string", example = "Bearer")),
+            content = @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CommonResponse.class),
+                    examples = @ExampleObject(value = """
+                            {"success":false,"data":null,"error":{"code":"AUTH_ACCESS_TOKEN_INVALID",
+                            "message":"인증이 필요합니다. 다시 로그인해 주세요.","details":null}}
+                            """)
+            )
+    )
+    @ApiResponse(
+            responseCode = "403",
+            description = "AUTH_PASSWORD_CHANGE_REQUIRED: PENDING 계정, AUTH_ACCESS_DENIED: ADMIN 외 역할",
+            content = @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CommonResponse.class),
+                    examples = {
+                            @ExampleObject(name = "AUTH_PASSWORD_CHANGE_REQUIRED", value = """
+                                    {"success":false,"data":null,"error":{"code":"AUTH_PASSWORD_CHANGE_REQUIRED",
+                                    "message":"비밀번호를 변경한 후 이용해 주세요.","details":null}}
+                                    """),
+                            @ExampleObject(name = "AUTH_ACCESS_DENIED", value = """
+                                    {"success":false,"data":null,"error":{"code":"AUTH_ACCESS_DENIED","message":"접근 권한이 없습니다.",
+                                    "details":null}}
+                                    """)
+                    }
+            )
+    )
+    @ApiResponse(
+            responseCode = "503",
+            description = "USER_TENANCY_SERVICE_UNAVAILABLE: Inventory 장애, 시간 초과 또는 응답 이상, 사용자 미등록",
+            content = @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CommonResponse.class),
+                    examples = @ExampleObject(value = """
+                            {"success":false,"data":null,"error":{"code":"USER_TENANCY_SERVICE_UNAVAILABLE",
+                            "message":"소속을 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.","details":null}}
+                            """)
+            )
+    )
+    @PostMapping(
+            consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE
+    )
+    @ResponseStatus(HttpStatus.CREATED)
+    public CommonResponse<UserCreateResponse> register(
+            // 사용자 등록에 필요한 사번, 이름, 직급, 역할, 소속과 비밀번호 발급 방식을 담은 요청 DTO
+            @Valid @RequestBody UserCreateRequest request
+    ) {
+        return CommonResponse.success(                  // 2. 공통 성공 응답 반환
+                userCommandService.register(request)    // 1. 역할과 소속 확인 후 사용자 등록
         );
     }
 }

@@ -54,6 +54,18 @@ public enum ErrorCode {
     // 사번에 해당하는 사용자 없음
     USER_NOT_FOUND(HttpStatus.NOT_FOUND, "사용자를 찾을 수 없습니다."),
 
+    // 등록할 사번이 이미 존재 (동시 등록의 UNIQUE 위반 포함)
+    USER_EMPLOYEE_NUMBER_DUPLICATED(HttpStatus.BAD_REQUEST, "이미 사용 중인 사번입니다."),
+
+    // 본사 역할의 지점 소속 또는 지점 역할의 본사 소속 지정
+    USER_ROLE_TENANCY_MISMATCH(HttpStatus.BAD_REQUEST, "역할과 소속이 일치하지 않습니다."),
+
+    // Inventory 확인 결과 없는 지점, 비활성 지점 또는 본사 창고 코드
+    USER_TENANCY_INVALID(HttpStatus.BAD_REQUEST, "사용할 수 없는 소속입니다."),
+
+    // Inventory 장애, 시간 초과 또는 응답 이상으로 소속 확인 불가
+    USER_TENANCY_SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "소속을 확인할 수 없습니다. 잠시 후 다시 시도해 주세요."),
+
     // 반환값 검증 실패 또는 예상하지 못한 서버 오류
     INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류가 발생했습니다.");
 

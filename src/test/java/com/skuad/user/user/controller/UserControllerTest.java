@@ -9,8 +9,10 @@ import com.skuad.user.global.security.SecurityExceptionHandler;
 import com.skuad.user.user.domain.User;
 import com.skuad.user.user.domain.UserRole;
 import com.skuad.user.user.domain.UserStatus;
+import com.skuad.user.user.dto.UserCreateResponse;
 import com.skuad.user.user.dto.UserDetailResponse;
 import com.skuad.user.user.dto.UserSearchRequest;
+import com.skuad.user.user.service.UserCommandService;
 import com.skuad.user.user.service.UserQueryService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -21,16 +23,22 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.nullValue;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -39,11 +47,13 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-// 사용자 조회 API의 권한, 입력 검증과 응답 JSON 검증
+// 사용자 조회와 등록 API의 권한, 입력 검증과 응답 JSON 검증
 @WebMvcTest(UserController.class)
 @Import({SecurityConfig.class, SecurityExceptionHandler.class, GlobalExceptionHandler.class})
 class UserControllerTest {
@@ -55,6 +65,10 @@ class UserControllerTest {
     // 사용자 조회 서비스 대역: HTTP 입력과 응답에 검증 범위 한정
     @MockitoBean
     private UserQueryService userQueryService;
+
+    // 사용자 등록 서비스 대역: HTTP 입력 검증과 응답 형식에 검증 범위 한정
+    @MockitoBean
+    private UserCommandService userCommandService;
 
     // JWT 검증 대역: 인증된 요청은 테스트용 인증 객체로 제공
     @MockitoBean
@@ -182,6 +196,122 @@ class UserControllerTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
                 .andExpect(jsonPath("$.error.code").value("AUTH_ACCESS_TOKEN_INVALID"));
+    }
+
+    // 등록 성공은 201과 캐시 방지 헤더, AUTO 임시 비밀번호는 응답 본문으로 1회 전달
+    @Test
+    @DisplayName("ADMIN의 AUTO 등록 201과 no-store 및 임시 비밀번호")
+    void ADMIN의_AUTO_등록_201과_no_store_및_임시_비밀번호() throws Exception {
+        when(userCommandService.register(any()))
+                .thenReturn(new UserCreateResponse("BR006", UserStatus.PENDING, true, "Temp2345abcd"));
+
+        mockMvc.perform(register(createBody(Map.of())).with(user(UserRole.ADMIN, "ACTIVE")))
+                .andExpect(status().isCreated())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")))
+                .andExpect(jsonPath("$.data.employeeNumber").value("BR006"))
+                .andExpect(jsonPath("$.data.status").value("PENDING"))
+                .andExpect(jsonPath("$.data.passwordChangeRequired").value(true))
+                .andExpect(jsonPath("$.data.temporaryPassword").value("Temp2345abcd"));
+    }
+
+    // MANUAL 등록 응답에도 temporaryPassword 필드를 null로 포함
+    @Test
+    @DisplayName("MANUAL 등록 응답의 temporaryPassword null 필드 포함")
+    void MANUAL_등록_응답의_temporaryPassword_null_필드_포함() throws Exception {
+        when(userCommandService.register(any()))
+                .thenReturn(new UserCreateResponse("BR006", UserStatus.PENDING, true, null));
+
+        mockMvc.perform(register(createBody(Map.of("passwordIssueType", "MANUAL", "password", "Manual1234")))
+                        .with(user(UserRole.ADMIN, "ACTIVE")))
+                .andExpect(status().isCreated())
+                .andExpect(content().string(containsString("\"temporaryPassword\":null")));
+    }
+
+    // 필드 형식, 길이, 사번 접두어, ADMIN 역할과 발급 방식별 비밀번호 위반은 해당 필드의 검증 오류
+    @ParameterizedTest
+    @CsvSource(nullValues = "NULL", value = {
+            "employeeNumber,AB010,employeeNumber", "employeeNumber,BR01,employeeNumber",
+            "employeeNumber,HQ003,employeeNumber", "employeeNumber,NULL,employeeNumber",
+            "name,'',name", "name,x31,name", "position,x21,position",
+            "role,ADMIN,role", "role,NULL,role", "tenancyCode,'',tenancyCode", "tenancyCode,x21,tenancyCode",
+            "passwordIssueType,auto,passwordIssueType", "password,Manual1234,password"
+    })
+    @DisplayName("등록 입력 검증 위반의 필드별 400")
+    void 등록_입력_검증_위반의_필드별_400(String field, String value, String errorField) throws Exception {
+        Map<String, String> override = new LinkedHashMap<>();
+        // x31처럼 x 뒤 숫자로 적은 값은 해당 길이의 문자열로 변환
+        String actual = value != null && value.matches("x\\d+")
+                ? "x".repeat(Integer.parseInt(value.substring(1)))
+                : value;
+        override.put(field, actual);
+
+        mockMvc.perform(register(createBody(override)).with(user(UserRole.ADMIN, "ACTIVE")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.error.details." + errorField).exists());
+        verifyNoInteractions(userCommandService);
+    }
+
+    // MANUAL은 비밀번호 누락과 신규 비밀번호 정책 위반을 password 필드 오류로 반환
+    @ParameterizedTest
+    @CsvSource(nullValues = "NULL", value = {"NULL", "Short12", "onlyletters", "12345678"})
+    @DisplayName("MANUAL 비밀번호 누락과 정책 위반의 400")
+    void MANUAL_비밀번호_누락과_정책_위반의_400(String password) throws Exception {
+        Map<String, String> override = new LinkedHashMap<>();
+        override.put("passwordIssueType", "MANUAL");
+        override.put("password", password);
+
+        mockMvc.perform(register(createBody(override)).with(user(UserRole.ADMIN, "ACTIVE")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.details.password").exists());
+        verifyNoInteractions(userCommandService);
+    }
+
+    // ADMIN 외 역할과 PENDING ADMIN은 등록 요청 거부
+    @ParameterizedTest
+    @CsvSource({
+            "HQ_MANAGER,ACTIVE,AUTH_ACCESS_DENIED", "BRANCH_STAFF,ACTIVE,AUTH_ACCESS_DENIED",
+            "ADMIN,PENDING,AUTH_PASSWORD_CHANGE_REQUIRED"
+    })
+    @DisplayName("ADMIN 외 역할과 PENDING의 등록 403")
+    void ADMIN_외_역할과_PENDING의_등록_403(UserRole role, String status, String code) throws Exception {
+        mockMvc.perform(register(createBody(Map.of())).with(user(role, status)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value(code));
+        verifyNoInteractions(userCommandService);
+    }
+
+    // 서비스의 소속 확인 실패는 503 공통 오류로 반환
+    @Test
+    @DisplayName("소속 확인 실패의 503")
+    void 소속_확인_실패의_503() throws Exception {
+        when(userCommandService.register(any()))
+                .thenThrow(new BusinessException(ErrorCode.USER_TENANCY_SERVICE_UNAVAILABLE));
+
+        mockMvc.perform(register(createBody(Map.of())).with(user(UserRole.ADMIN, "ACTIVE")))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error.code").value("USER_TENANCY_SERVICE_UNAVAILABLE"));
+    }
+
+    // 등록 요청 생성 (JSON 본문)
+    private MockHttpServletRequestBuilder register(String body) {
+        return post("/api/users").contentType(MediaType.APPLICATION_JSON).content(body);
+    }
+
+    // 정상 AUTO 등록 본문에 지정한 필드만 바꾼 JSON 생성 (값이 null이면 필드 생략)
+    private String createBody(Map<String, String> override) {
+        Map<String, String> fields = new LinkedHashMap<>();
+        fields.put("employeeNumber", "BR006");
+        fields.put("name", "문채이");
+        fields.put("position", "직원");
+        fields.put("role", "BRANCH_STAFF");
+        fields.put("tenancyCode", "WH-BR-001");
+        fields.put("passwordIssueType", "AUTO");
+        fields.putAll(override);
+        return fields.entrySet().stream()
+                .filter(entry -> entry.getValue() != null)
+                .map(entry -> "\"" + entry.getKey() + "\":\"" + entry.getValue() + "\"")
+                .collect(Collectors.joining(",", "{", "}"));
     }
 
     // 검증을 마친 Access 토큰에 대응하는 역할과 상태의 인증 객체 생성
