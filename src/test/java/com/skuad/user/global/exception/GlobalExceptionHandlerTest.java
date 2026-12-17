@@ -293,10 +293,10 @@ class GlobalExceptionHandlerTest {
                 .andExpect(content().string(not(containsString("내부 인증 정보"))));
     }
 
-    // 모델 바인딩의 숫자 변환 실패와 정상 변환 후 범위 위반 구분
+    // 조회 조건의 숫자 변환 실패(형식 오류)와 변환 후 범위 위반(검증 오류) 구분
     @Test
-    @DisplayName("모델 바인딩 형식 오류와 검증 오류 구분")
-    void 모델_바인딩_형식_오류와_검증_오류_구분() throws Exception {
+    @DisplayName("조회 조건의 숫자 형식 오류와 범위 오류 구분")
+    void 조회_조건의_숫자_형식_오류와_범위_오류_구분() throws Exception {
         mockMvc.perform(get("/test/errors/query").param("page", "abc"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.code").value("REQUEST_INVALID_FORMAT"));
@@ -397,7 +397,7 @@ class GlobalExceptionHandlerTest {
 
     // === 3. 요청 본문 검증용 DTO ===
 
-    // 숫자 타입의 모델 바인딩과 최솟값 검증용 입력
+    // 숫자 조회 조건의 형식 변환과 최솟값 검증용 입력
     record TestQuery(@Min(value = 1, message = "페이지 번호는 1 이상이어야 합니다.") Integer page) {
     }
 
