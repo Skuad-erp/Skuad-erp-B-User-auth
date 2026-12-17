@@ -14,22 +14,22 @@ public record WebAuthResponse(
         String tokenType,
 
         // Access 토큰: 업무 API 인증에 사용하는 서명 토큰
-        @Schema(description = "RS256 Access 토큰", example = "example-access-token")
+        @Schema(description = "Access 토큰 (RS256 서명)", example = "example-access-token")
         String accessToken,
 
         // Access 토큰 만료 시각: 실제 JWT의 exp와 동일한 UTC 시점
-        @Schema(description = "발급 후 30분인 Access 토큰 만료 시각", example = "2026-12-04T09:30:00Z")
+        @Schema(description = "Access 토큰 만료 시각 (발급 후 30분)", example = "2026-12-04T09:30:00Z")
         Instant accessTokenExpiresAt,
 
         // 세션 만료 시각: 로그인부터 계산한 고정 만료 시점
         @Schema(
-                description = "로그인부터 12시간인 세션 만료 시각, 재발급에 따른 연장 없음",
+                description = "세션 만료 시각 (로그인부터 12시간, 재발급으로 연장 없음)",
                 example = "2026-12-04T21:00:00Z"
         )
         Instant refreshTokenExpiresAt,
 
-        // 사용자 정보: 화면 이동과 접근 조건 판단에 필요한 신원 및 상태
-        @Schema(description = "로그인 사용자 정보")
+        // 로그인한 사용자 정보: 사번, 이름, 역할, 소속, 계정 상태와 강제 비밀번호 변경 의무 (역할별 화면 구분, 비밀번호 변경 화면 이동에 사용)
+        @Schema(description = "로그인한 사용자 정보")
         AuthResponse.UserInfo user
 ) {
 

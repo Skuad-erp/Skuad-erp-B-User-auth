@@ -43,7 +43,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class WebAuthController {
 
-    // 웹 클라이언트 구분 헤더: 웹 인증 API 요청에 필요한 헤더 (클라이언트 증명 용도 X)
+    // 클라이언트 구분 헤더: 웹 인증 API 요청에 필요한 헤더 (클라이언트 증명 용도 X)
     private static final String CLIENT_HEADER = "X-Client";
 
     // 웹 클라이언트 구분 헤더의 허용 값
@@ -138,7 +138,7 @@ public class WebAuthController {
             produces = MediaType.APPLICATION_JSON_VALUE
     )
     public ResponseEntity<CommonResponse<WebAuthResponse>> login(
-            @Parameter(description = "웹 인증 API 요청에 필요한 헤더 (web 고정)", example = "web", required = true)
+            @Parameter(description = "클라이언트 구분 헤더 (웹 인증 API 필수, web 고정)", example = "web", required = true)
             @RequestHeader(CLIENT_HEADER) String client,
             @Valid @RequestBody LoginRequest request
     ) {
@@ -160,7 +160,7 @@ public class WebAuthController {
                     in = ParameterIn.COOKIE,
                     name = RefreshTokenCookie.NAME,
                     required = true,
-                    description = "로그인 응답으로 발급된 Refresh 토큰 쿠키, 브라우저가 자동 전송",
+                    description = "Refresh 토큰 쿠키 (로그인 응답으로 발급, 브라우저가 자동 전송)",
                     schema = @Schema(type = "string")
             )
     )
@@ -224,7 +224,7 @@ public class WebAuthController {
     )
     @PostMapping(value = "/refresh", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<CommonResponse<WebAuthResponse>> refresh(
-            @Parameter(description = "웹 인증 API 요청에 필요한 헤더 (web 고정)", example = "web", required = true)
+            @Parameter(description = "클라이언트 구분 헤더 (웹 인증 API 필수, web 고정)", example = "web", required = true)
             @RequestHeader(CLIENT_HEADER) String client,
             @Parameter(hidden = true) @CookieValue(name = RefreshTokenCookie.NAME, required = false) String refreshToken
     ) {
@@ -286,7 +286,7 @@ public class WebAuthController {
     )
     @PostMapping(value = "/logout", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<CommonResponse<Void>> logout(
-            @Parameter(description = "웹 인증 API 요청에 필요한 헤더 (web 고정)", example = "web", required = true)
+            @Parameter(description = "클라이언트 구분 헤더 (웹 인증 API 필수, web 고정)", example = "web", required = true)
             @RequestHeader(CLIENT_HEADER) String client,
             @Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt
     ) {
@@ -390,7 +390,7 @@ public class WebAuthController {
             produces = MediaType.APPLICATION_JSON_VALUE
     )
     public ResponseEntity<CommonResponse<WebAuthResponse>> changePassword(
-            @Parameter(description = "웹 인증 API 요청에 필요한 헤더 (web 고정)", example = "web", required = true)
+            @Parameter(description = "클라이언트 구분 헤더 (웹 인증 API 필수, web 고정)", example = "web", required = true)
             @RequestHeader(CLIENT_HEADER) String client,
             @Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt,
             @Valid @RequestBody PasswordChangeRequest request

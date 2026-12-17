@@ -9,13 +9,13 @@ import java.time.Instant;
 @JsonInclude(JsonInclude.Include.ALWAYS)
 @Schema(requiredProperties = {"valid", "expiresAt"})
 public record SessionVerificationResponse(
-        // valid: 로그인 세션 유효 여부
+        // 로그인 세션 유효 여부
         @Schema(description = "로그인 세션 유효 여부", example = "true")
         boolean valid,
 
-        // expiresAt: 세션의 고정 만료 시각 (무효 세션은 null)
+        // 세션 만료 시각: 유효 세션의 고정 만료 시각 (무효 세션은 null)
         @Schema(
-                description = "유효 세션의 고정 만료 시각 (무효 세션은 null)",
+                description = "세션 만료 시각 (유효 세션의 고정 만료 시각, 무효 세션은 null)",
                 types = {"string", "null"},
                 format = "date-time",
                 example = "2026-12-10T21:00:00Z"
