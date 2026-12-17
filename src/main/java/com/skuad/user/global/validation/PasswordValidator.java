@@ -1,4 +1,4 @@
-package com.skuad.user.auth.validation;
+package com.skuad.user.global.validation;
 
 import jakarta.validation.ConstraintValidator;
 import jakarta.validation.ConstraintValidatorContext;

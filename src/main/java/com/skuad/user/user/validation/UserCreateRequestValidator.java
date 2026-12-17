@@ -1,6 +1,6 @@
 package com.skuad.user.user.validation;
 
-import com.skuad.user.auth.validation.PasswordValidator;
+import com.skuad.user.global.validation.PasswordValidator;
 import com.skuad.user.user.dto.UserCreateRequest;
 import jakarta.validation.ConstraintValidator;
 import jakarta.validation.ConstraintValidatorContext;

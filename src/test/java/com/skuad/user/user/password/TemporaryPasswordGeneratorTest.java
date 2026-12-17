@@ -1,6 +1,6 @@
 package com.skuad.user.user.password;
 
-import com.skuad.user.auth.validation.PasswordValidator;
+import com.skuad.user.global.validation.PasswordValidator;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 

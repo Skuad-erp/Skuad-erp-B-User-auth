@@ -1,4 +1,4 @@
-package com.skuad.user.auth.validation;
+package com.skuad.user.global.validation;
 
 import com.skuad.user.auth.dto.LoginRequest;
 import jakarta.validation.Validation;
