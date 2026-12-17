@@ -33,4 +33,13 @@ public record PasswordChangeRequest(
         )
         String newPasswordConfirm
 ) {
+
+    // 요청 객체의 문자열 출력에서 비밀번호 원문 제외 (***로 마스킹)
+    @Override
+    public String toString() {
+        return "PasswordChangeRequest["
+                + "currentPassword=***, "
+                + "newPassword=***, "
+                + "newPasswordConfirm=***]";
+    }
 }
