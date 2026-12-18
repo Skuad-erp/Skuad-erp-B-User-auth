@@ -1,5 +1,6 @@
 package com.skuad.user.user.service;
 
+import com.skuad.user.auth.repository.RefreshTokenRepository;
 import com.skuad.user.global.exception.BusinessException;
 import com.skuad.user.global.exception.ErrorCode;
 import com.skuad.user.user.client.InventoryTenancyClient;
@@ -8,6 +9,8 @@ import com.skuad.user.user.domain.UserRole;
 import com.skuad.user.user.domain.UserStatus;
 import com.skuad.user.user.dto.UserCreateRequest;
 import com.skuad.user.user.dto.UserCreateResponse;
+import com.skuad.user.user.dto.UserDetailResponse;
+import com.skuad.user.user.dto.UserUpdateRequest;
 import com.skuad.user.user.password.TemporaryPasswordGenerator;
 import com.skuad.user.user.repository.UserRepository;
 import org.hibernate.exception.ConstraintViolationException;
@@ -16,30 +19,41 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-// 사용자 등록의 역할과 소속 확인, Inventory 호출 조건, 비밀번호 발급과 저장값 검증
+// 사용자 등록과 수정의 역할과 소속 확인, Inventory 호출 조건, 비밀번호 발급, 저장값과 세션 삭제 검증
 class UserCommandServiceTest {
 
     // 등록 시각 기준 (UTC)
     private static final Instant NOW = Instant.parse("2026-12-17T03:00:00Z");
+
+    // JSON 변환 도구: 수정 요청의 생략과 null을 실제 요청과 같은 방식으로 변환
+    private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
 
     // 사용자 Repository 대역: 중복 확인 결과와 저장 대상 확인
     private UserRepository userRepository;
@@ -50,7 +64,13 @@ class UserCommandServiceTest {
     // 비밀번호 해시 도구 대역: 해시할 원문 확인
     private PasswordEncoder passwordEncoder;
 
-    // 사용자 등록 서비스: 고정 Clock과 대역으로 등록 분기 검증
+    // Refresh 토큰 Repository 대역: 역할이나 소속 변경 시 세션 삭제 호출 확인
+    private RefreshTokenRepository refreshTokenRepository;
+
+    // 트랜잭션 관리자 대역: 수정 실패 시 롤백 요청 확인
+    private PlatformTransactionManager transactionManager;
+
+    // 사용자 등록과 수정 서비스: 고정 Clock과 대역으로 등록, 수정 분기 검증
     private UserCommandService service;
 
     // 고정 임시 비밀번호와 단순 해시 규칙으로 서비스 구성
@@ -59,6 +79,8 @@ class UserCommandServiceTest {
         userRepository = mock(UserRepository.class);
         inventoryTenancyClient = mock(InventoryTenancyClient.class);
         passwordEncoder = mock(PasswordEncoder.class);
+        refreshTokenRepository = mock(RefreshTokenRepository.class);
+        transactionManager = mock(PlatformTransactionManager.class);
         TemporaryPasswordGenerator generator = mock(TemporaryPasswordGenerator.class);
         when(generator.generate()).thenReturn("Temp2345abcd");
         when(passwordEncoder.encode(any())).thenAnswer(invocation -> "hash:" + invocation.getArgument(0));
@@ -67,7 +89,9 @@ class UserCommandServiceTest {
                 inventoryTenancyClient,
                 generator,
                 passwordEncoder,
-                Clock.fixed(NOW, ZoneOffset.UTC)
+                Clock.fixed(NOW, ZoneOffset.UTC),
+                refreshTokenRepository,
+                new TransactionTemplate(transactionManager)
         );
     }
 
@@ -149,6 +173,226 @@ class UserCommandServiceTest {
         doThrow(other).when(userRepository).saveAndFlush(any());
         assertThatThrownBy(() -> service.register(request("HQ003", "HQ_STAFF", "HQ", "AUTO", null)))
                 .isSameAs(other);
+    }
+
+    // 이름만 전달하면 나머지 값을 유지하고 Inventory 호출과 세션 삭제 생략
+    @Test
+    @DisplayName("이름만 수정의 나머지 값 유지와 Inventory, 세션 삭제 생략")
+    void 이름만_수정의_나머지_값_유지와_Inventory_세션_삭제_생략() {
+        User user = user(UserRole.BRANCH_STAFF, "WH-BR-001");
+        givenUser(user, user);
+
+        UserDetailResponse response = service.update("BR006", update("{\"name\":\"새이름\"}"));
+
+        assertThat(response.name()).isEqualTo("새이름");
+        assertThat(response.position()).isEqualTo("직원");
+        assertThat(response.role()).isEqualTo(UserRole.BRANCH_STAFF);
+        assertThat(response.tenancyCode()).isEqualTo("WH-BR-001");
+        verifyNoInteractions(inventoryTenancyClient);
+        verify(refreshTokenRepository, never()).deleteAllByUser_Id(any());
+    }
+
+    // 직급의 명시적인 null은 직급 제거, 생략한 이름은 유지
+    @Test
+    @DisplayName("직급 null의 직급 제거와 이름 유지")
+    void 직급_null의_직급_제거와_이름_유지() {
+        User user = user(UserRole.BRANCH_STAFF, "WH-BR-001");
+        givenUser(user, user);
+
+        UserDetailResponse response = service.update("BR006", update("{\"position\":null}"));
+
+        assertThat(response.position()).isNull();
+        assertThat(response.name()).isEqualTo("기존이름");
+        verify(refreshTokenRepository, never()).deleteAllByUser_Id(any());
+    }
+
+    // 본사에서 지점으로 이동하면 Inventory 정규 코드로 저장하고 사번, 상태, 변경 의무를 유지한 채 세션 삭제
+    @Test
+    @DisplayName("본사에서 지점 이동의 정규 코드 저장과 사번 보존 및 세션 삭제")
+    void 본사에서_지점_이동의_정규_코드_저장과_사번_보존_및_세션_삭제() {
+        User user = new User("HQ003", "기존이름", "직원", "hash", UserRole.HQ_STAFF, "HQ", UserStatus.PENDING, true, NOW);
+        givenUser(user, user);
+        when(inventoryTenancyClient.verifyActiveBranch("wh-br-002")).thenReturn("WH-BR-002");
+
+        UserDetailResponse response = service.update(
+                "BR006",
+                update("{\"role\":\"BRANCH_MANAGER\",\"tenancyCode\":\"wh-br-002\"}")
+        );
+
+        assertThat(response.employeeNumber()).isEqualTo("HQ003");
+        assertThat(response.role()).isEqualTo(UserRole.BRANCH_MANAGER);
+        assertThat(response.tenancyCode()).isEqualTo("WH-BR-002");
+        assertThat(response.status()).isEqualTo(UserStatus.PENDING);
+        assertThat(response.passwordChangeRequired()).isTrue();
+        verify(inventoryTenancyClient).verifyActiveBranch("wh-br-002");
+        verify(refreshTokenRepository).deleteAllByUser_Id(user.getId());
+    }
+
+    // 소속이 유지되는 같은 지점 안의 역할 변경은 Inventory를 호출하지 않고 세션 삭제
+    @Test
+    @DisplayName("같은 지점 역할 변경의 Inventory 생략과 세션 삭제")
+    void 같은_지점_역할_변경의_Inventory_생략과_세션_삭제() {
+        User user = user(UserRole.BRANCH_STAFF, "WH-BR-001");
+        givenUser(user, user);
+
+        UserDetailResponse response = service.update("BR006", update("{\"role\":\"BRANCH_MANAGER\"}"));
+
+        assertThat(response.role()).isEqualTo(UserRole.BRANCH_MANAGER);
+        verifyNoInteractions(inventoryTenancyClient);
+        verify(refreshTokenRepository).deleteAllByUser_Id(user.getId());
+    }
+
+    // 표기만 다른 같은 소속을 보내면 Inventory 정규 코드가 현재 값과 같아 실제 변경 없음
+    @Test
+    @DisplayName("정규 코드가 같은 소속 재전송의 세션 유지")
+    void 정규_코드가_같은_소속_재전송의_세션_유지() {
+        User user = user(UserRole.BRANCH_STAFF, "WH-BR-001");
+        givenUser(user, user);
+        when(inventoryTenancyClient.verifyActiveBranch("wh-br-001")).thenReturn("WH-BR-001");
+
+        UserDetailResponse response = service.update("BR006", update("{\"tenancyCode\":\"wh-br-001\"}"));
+
+        assertThat(response.tenancyCode()).isEqualTo("WH-BR-001");
+        verify(refreshTokenRepository, never()).deleteAllByUser_Id(any());
+    }
+
+    // 역할과 소속 조합 오류와 ADMIN 보호는 Inventory 호출과 사용자 락 전에 거부
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "BRANCH_STAFF|WH-BR-001|{\"role\":\"HQ_STAFF\"}|USER_ROLE_TENANCY_MISMATCH",
+            "HQ_STAFF|HQ|{\"tenancyCode\":\"WH-BR-001\"}|USER_ROLE_TENANCY_MISMATCH",
+            "ADMIN|HQ|{\"role\":\"HQ_MANAGER\"}|USER_ADMIN_PROTECTED",
+            "ADMIN|HQ|{\"tenancyCode\":\"WH-BR-001\"}|USER_ADMIN_PROTECTED"
+    })
+    @DisplayName("조합 오류와 ADMIN 보호의 Inventory와 락 생략")
+    void 조합_오류와_ADMIN_보호의_Inventory와_락_생략(UserRole role, String tenancyCode, String body, ErrorCode errorCode) {
+        User user = user(role, tenancyCode);
+        givenUser(user, user);
+
+        assertUpdateError(body, errorCode);
+        verifyNoInteractions(inventoryTenancyClient);
+        verify(userRepository, never()).findByEmployeeNumberForUpdate(any());
+    }
+
+    // ADMIN 계정은 같은 HQ 소속을 보내도 이름과 직급 수정 허용
+    @Test
+    @DisplayName("ADMIN 이름과 직급 수정 허용")
+    void ADMIN_이름과_직급_수정_허용() {
+        User admin = user(UserRole.ADMIN, "HQ");
+        givenUser(admin, admin);
+
+        UserDetailResponse response = service.update(
+                "BR006",
+                update("{\"name\":\"관리자\",\"position\":\"팀장\",\"tenancyCode\":\"HQ\"}")
+        );
+
+        assertThat(response.name()).isEqualTo("관리자");
+        assertThat(response.position()).isEqualTo("팀장");
+        assertThat(response.role()).isEqualTo(UserRole.ADMIN);
+        verify(refreshTokenRepository, never()).deleteAllByUser_Id(any());
+    }
+
+    // Inventory의 잘못된 소속과 확인 실패는 사용자 락 전에 종료되어 변경 미반영
+    @ParameterizedTest
+    @EnumSource(value = ErrorCode.class, names = {"USER_TENANCY_INVALID", "USER_TENANCY_SERVICE_UNAVAILABLE"})
+    @DisplayName("Inventory 400과 503의 변경 미반영")
+    void Inventory_400과_503의_변경_미반영(ErrorCode errorCode) {
+        User user = user(UserRole.BRANCH_STAFF, "WH-BR-001");
+        givenUser(user, user);
+        when(inventoryTenancyClient.verifyActiveBranch("WH-BR-002")).thenThrow(new BusinessException(errorCode));
+
+        assertUpdateError("{\"name\":\"새이름\",\"tenancyCode\":\"WH-BR-002\"}", errorCode);
+        assertThat(user.getName()).isEqualTo("기존이름");
+        assertThat(user.getTenancyCode()).isEqualTo("WH-BR-001");
+        verify(userRepository, never()).findByEmployeeNumberForUpdate(any());
+    }
+
+    // 대상 사번이 없으면 404
+    @Test
+    @DisplayName("없는 사번 수정의 404")
+    void 없는_사번_수정의_404() {
+        when(userRepository.findByEmployeeNumber("BR006")).thenReturn(Optional.empty());
+
+        assertUpdateError("{\"name\":\"새이름\"}", ErrorCode.USER_NOT_FOUND);
+    }
+
+    // 현재와 같은 소속 코드를 다시 보내면 소속 변경이 없어 Inventory를 호출하지 않고 이름만 수정
+    @Test
+    @DisplayName("같은 소속 재전송의 Inventory 생략과 이름 수정")
+    void 같은_소속_재전송의_Inventory_생략과_이름_수정() {
+        User user = user(UserRole.BRANCH_STAFF, "WH-BR-001");
+        givenUser(user, user);
+
+        UserDetailResponse response = service.update(
+                "BR006",
+                update("{\"name\":\"새이름\",\"tenancyCode\":\"WH-BR-001\"}")
+        );
+
+        assertThat(response.name()).isEqualTo("새이름");
+        assertThat(response.tenancyCode()).isEqualTo("WH-BR-001");
+        verifyNoInteractions(inventoryTenancyClient);
+        verify(refreshTokenRepository, never()).deleteAllByUser_Id(any());
+    }
+
+    // 사전 조회 이후 다른 수정으로 소속이 바뀌면 락 해제 후 Inventory를 확인하고 다시 처리하며 생략한 직급은 최신 값 유지
+    @Test
+    @DisplayName("사전 조회 이후 소속 변경의 락 해제 후 Inventory 확인과 재처리")
+    void 사전_조회_이후_소속_변경의_락_해제_후_Inventory_확인과_재처리() {
+        User current = user(UserRole.BRANCH_STAFF, "WH-BR-002");
+        User latest = new User("BR006", "기존이름", "팀장", "hash", UserRole.BRANCH_STAFF, "WH-BR-001",
+                UserStatus.ACTIVE, false, NOW);
+        givenUser(current, latest);
+        when(inventoryTenancyClient.verifyActiveBranch("WH-BR-002")).thenReturn("WH-BR-002");
+
+        UserDetailResponse response = service.update("BR006", update("{\"tenancyCode\":\"WH-BR-002\"}"));
+
+        assertThat(response.tenancyCode()).isEqualTo("WH-BR-002");
+        assertThat(response.position()).isEqualTo("팀장");
+        // 첫 락 트랜잭션이 끝난 뒤 Inventory를 호출하고 두 번째 락에서 변경
+        InOrder order = inOrder(userRepository, transactionManager, inventoryTenancyClient);
+        order.verify(userRepository).findByEmployeeNumberForUpdate("BR006");
+        order.verify(transactionManager).commit(any());
+        order.verify(inventoryTenancyClient).verifyActiveBranch("WH-BR-002");
+        order.verify(userRepository).findByEmployeeNumberForUpdate("BR006");
+        verify(inventoryTenancyClient, times(1)).verifyActiveBranch(any());
+        verify(refreshTokenRepository).deleteAllByUser_Id(latest.getId());
+    }
+
+    // 사전 조회 이후 다른 수정으로 역할이 바뀌어 최종 조합이 어긋나면 락 이후 거부하고 롤백
+    @Test
+    @DisplayName("사전 조회 이후 역할 변경의 락 이후 조합 오류와 롤백")
+    void 사전_조회_이후_역할_변경의_락_이후_조합_오류와_롤백() {
+        User current = user(UserRole.HQ_STAFF, "HQ");
+        User latest = user(UserRole.BRANCH_STAFF, "WH-BR-001");
+        givenUser(current, latest);
+
+        assertUpdateError("{\"name\":\"새이름\",\"tenancyCode\":\"HQ\"}", ErrorCode.USER_ROLE_TENANCY_MISMATCH);
+        assertThat(latest.getName()).isEqualTo("기존이름");
+        verify(transactionManager).rollback(any());
+        verify(refreshTokenRepository, never()).deleteAllByUser_Id(any());
+    }
+
+    // 수정 대상 사용자 생성 (사번 BR006, 이름과 직급 고정, ACTIVE)
+    private User user(UserRole role, String tenancyCode) {
+        return new User("BR006", "기존이름", "직원", "hash", role, tenancyCode, UserStatus.ACTIVE, false, NOW);
+    }
+
+    // 사전 조회와 락 조회가 각각 반환할 사용자 지정
+    private void givenUser(User current, User latest) {
+        when(userRepository.findByEmployeeNumber("BR006")).thenReturn(Optional.of(current));
+        when(userRepository.findByEmployeeNumberForUpdate("BR006")).thenReturn(Optional.of(latest));
+    }
+
+    // 실제 JSON 변환으로 수정 요청 생성 (생략과 null 구분 유지)
+    private UserUpdateRequest update(String json) {
+        return JSON_MAPPER.readValue(json, UserUpdateRequest.class);
+    }
+
+    // 지정한 오류 코드의 수정 실패 확인
+    private void assertUpdateError(String body, ErrorCode errorCode) {
+        assertThatThrownBy(() -> service.update("BR006", update(body)))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(errorCode));
     }
 
     // 등록 요청 생성 (이름과 직급 고정)

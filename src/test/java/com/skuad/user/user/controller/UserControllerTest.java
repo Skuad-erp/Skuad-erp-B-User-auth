@@ -12,6 +12,7 @@ import com.skuad.user.user.domain.UserStatus;
 import com.skuad.user.user.dto.UserCreateResponse;
 import com.skuad.user.user.dto.UserDetailResponse;
 import com.skuad.user.user.dto.UserSearchRequest;
+import com.skuad.user.user.dto.UserUpdateRequest;
 import com.skuad.user.user.service.UserCommandService;
 import com.skuad.user.user.service.UserQueryService;
 import org.junit.jupiter.api.DisplayName;
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -42,18 +44,20 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.nullValue;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-// 사용자 조회와 등록 API의 권한, 입력 검증과 응답 JSON 검증
+// 사용자 조회, 등록과 수정 API의 권한, 입력 검증과 응답 JSON 검증
 @WebMvcTest(UserController.class)
 @Import({SecurityConfig.class, SecurityExceptionHandler.class, GlobalExceptionHandler.class})
 class UserControllerTest {
@@ -291,6 +295,132 @@ class UserControllerTest {
         mockMvc.perform(register(createBody(Map.of())).with(user(UserRole.ADMIN, "ACTIVE")))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.error.code").value("USER_TENANCY_SERVICE_UNAVAILABLE"));
+    }
+
+    // ADMIN 수정은 생략한 필드를 null, 명시적인 null을 빈 Optional로 서비스에 전달하고 사용자 상세 반환
+    @Test
+    @DisplayName("ADMIN 수정의 생략과 null 구분 및 사용자 상세 200")
+    void ADMIN_수정의_생략과_null_구분_및_사용자_상세_200() throws Exception {
+        User user = new User(
+                "BR002",
+                "새이름",
+                null,
+                "hash",
+                UserRole.BRANCH_STAFF,
+                "WH-BR-001",
+                UserStatus.ACTIVE,
+                false,
+                Instant.parse("2026-12-15T15:01:00Z")
+        );
+        when(userCommandService.update(eq("BR002"), any())).thenReturn(UserDetailResponse.from(user));
+
+        mockMvc.perform(update("{\"name\":\"새이름\",\"position\":null}").with(user(UserRole.ADMIN, "ACTIVE")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.name").value("새이름"))
+                .andExpect(jsonPath("$.data.position").value(nullValue()))
+                .andExpect(jsonPath("$.data.tenancyType").value("BRANCH"));
+
+        ArgumentCaptor<UserUpdateRequest> captor = ArgumentCaptor.forClass(UserUpdateRequest.class);
+        verify(userCommandService).update(eq("BR002"), captor.capture());
+        assertThat(captor.getValue().getName()).contains("새이름");
+        assertThat(captor.getValue().getPosition()).isEmpty();
+        assertThat(captor.getValue().getRole()).isNull();
+        assertThat(captor.getValue().getTenancyCode()).isNull();
+    }
+
+    // 필드별 null, 빈 값과 허용값 위반은 해당 필드에 연결한 VALIDATION_ERROR
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "{\"name\":null}|name", "{\"name\":\" \"}|name",
+            "{\"role\":null}|role", "{\"role\":\"ADMIN\"}|role",
+            "{\"tenancyCode\":null}|tenancyCode", "{\"tenancyCode\":\"\"}|tenancyCode"
+    })
+    @DisplayName("수정 입력 검증 위반의 필드별 400")
+    void 수정_입력_검증_위반의_필드별_400(String body, String field) throws Exception {
+        mockMvc.perform(update(body).with(user(UserRole.ADMIN, "ACTIVE")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.error.details." + field).exists());
+        verifyNoInteractions(userCommandService);
+    }
+
+    // 수정 입력의 최대 길이 초과는 해당 필드에 연결한 VALIDATION_ERROR
+    @ParameterizedTest
+    @CsvSource({"name,31", "position,21", "tenancyCode,21"})
+    @DisplayName("수정 문자열 최대 길이 위반의 400")
+    void 수정_문자열_최대_길이_위반의_400(String field, int length) throws Exception {
+        mockMvc.perform(update("{\"" + field + "\":\"" + "a".repeat(length) + "\"}").with(user(UserRole.ADMIN, "ACTIVE")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.details." + field).exists());
+        verifyNoInteractions(userCommandService);
+    }
+
+    // 수정할 필드가 하나도 없는 요청은 필드 연결 없는 VALIDATION_ERROR
+    @Test
+    @DisplayName("빈 수정 요청의 400")
+    void 빈_수정_요청의_400() throws Exception {
+        mockMvc.perform(update("{\"unknown\":\"무시\"}").with(user(UserRole.ADMIN, "ACTIVE")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.error.details").value(nullValue()));
+        verifyNoInteractions(userCommandService);
+    }
+
+    // 수정 금지 필드는 null이나 정상 필드와 함께 보내도 요청 형식 오류
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "{\"employeeNumber\":\"BR009\"}", "{\"password\":null}",
+            "{\"name\":\"새이름\",\"status\":\"ACTIVE\"}", "{\"name\":\"새이름\",\"passwordChangeRequired\":false}"
+    })
+    @DisplayName("수정 금지 필드 전달의 요청 형식 오류")
+    void 수정_금지_필드_전달의_요청_형식_오류(String body) throws Exception {
+        mockMvc.perform(update(body).with(user(UserRole.ADMIN, "ACTIVE")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("REQUEST_INVALID_FORMAT"));
+        verifyNoInteractions(userCommandService);
+    }
+
+    // 정의하지 않은 그 밖의 필드는 무시하고 수정 진행
+    @Test
+    @DisplayName("정의하지 않은 필드의 무시")
+    void 정의하지_않은_필드의_무시() throws Exception {
+        mockMvc.perform(update("{\"name\":\"새이름\",\"memo\":\"무시\"}").with(user(UserRole.ADMIN, "ACTIVE")))
+                .andExpect(status().isOk());
+        verify(userCommandService).update(eq("BR002"), any());
+    }
+
+    // ADMIN 외 역할과 PENDING ADMIN은 수정 차단
+    @ParameterizedTest
+    @CsvSource({
+            "HQ_MANAGER,ACTIVE,AUTH_ACCESS_DENIED", "BRANCH_STAFF,ACTIVE,AUTH_ACCESS_DENIED",
+            "ADMIN,PENDING,AUTH_PASSWORD_CHANGE_REQUIRED"
+    })
+    @DisplayName("ADMIN 외 역할과 PENDING의 수정 403")
+    void ADMIN_외_역할과_PENDING의_수정_403(UserRole role, String status, String code) throws Exception {
+        mockMvc.perform(update("{\"name\":\"새이름\"}").with(user(role, status)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value(code));
+        verifyNoInteractions(userCommandService);
+    }
+
+    // 서비스의 업무 오류는 각 HTTP 상태와 오류 코드로 반환
+    @ParameterizedTest
+    @CsvSource({
+            "USER_ADMIN_PROTECTED,400", "USER_ROLE_TENANCY_MISMATCH,400", "USER_TENANCY_INVALID,400",
+            "USER_NOT_FOUND,404", "USER_TENANCY_SERVICE_UNAVAILABLE,503"
+    })
+    @DisplayName("수정 업무 오류의 상태와 오류 코드")
+    void 수정_업무_오류의_상태와_오류_코드(ErrorCode errorCode, int httpStatus) throws Exception {
+        when(userCommandService.update(eq("BR002"), any())).thenThrow(new BusinessException(errorCode));
+
+        mockMvc.perform(update("{\"role\":\"HQ_STAFF\"}").with(user(UserRole.ADMIN, "ACTIVE")))
+                .andExpect(status().is(httpStatus))
+                .andExpect(jsonPath("$.error.code").value(errorCode.name()));
+    }
+
+    // 수정 요청 생성 (대상 사번 BR002, JSON 본문)
+    private MockHttpServletRequestBuilder update(String body) {
+        return patch("/api/users/BR002").contentType(MediaType.APPLICATION_JSON).content(body);
     }
 
     // 등록 요청 생성 (JSON 본문)

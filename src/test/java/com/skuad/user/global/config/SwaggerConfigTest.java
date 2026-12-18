@@ -253,6 +253,28 @@ class SwaggerConfigTest {
                 .andExpect(jsonPath(detail + ".properties.passwordHash").doesNotExist());
     }
 
+    // 사용자 정보 수정의 Bearer 인증, 오류 예시와 Optional 필드의 일반 타입 및 null 허용 여부 검증
+    @Test
+    @DisplayName("사용자 정보 수정의 요청과 응답 명세")
+    void 사용자_정보_수정의_요청과_응답_명세() throws Exception {
+        String patch = "$.paths['/api/users/{employeeNumber}'].patch";
+        String request = "$.components.schemas.UserUpdateRequest";
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(patch + ".security[0].bearerAuth").isArray())
+                .andExpect(jsonPath(patch + ".responses['400'].content['application/json'].examples.USER_ADMIN_PROTECTED").exists())
+                .andExpect(jsonPath(patch + ".responses['400'].content['application/json'].examples.REQUEST_INVALID_FORMAT").exists())
+                .andExpect(jsonPath(patch + ".responses['404']").exists())
+                .andExpect(jsonPath(patch + ".responses['503']").exists())
+                .andExpect(jsonPath(request + ".required").doesNotExist())
+                .andExpect(jsonPath(request + ".properties.name.type").value("string"))
+                .andExpect(jsonPath(request + ".properties.position.type").value(hasItems("string", "null")))
+                .andExpect(jsonPath(request + ".properties.role.enum").value(hasItems("HQ_STAFF", "BRANCH_STAFF")))
+                .andExpect(jsonPath(request + ".properties.tenancyCode.maxLength").value(20))
+                .andExpect(jsonPath(request + ".properties.employeeNumber").doesNotExist())
+                .andExpect(jsonPath(request + ".properties.present").doesNotExist());
+    }
+
     // 정렬 기준에 없는 테스트용 태그 사이의 기존 순서 유지 확인
     @Test
     @DisplayName("정렬 기준이 없는 태그의 기존 순서 유지")

@@ -7,6 +7,7 @@ import com.skuad.user.user.dto.UserCreateResponse;
 import com.skuad.user.user.dto.UserDetailResponse;
 import com.skuad.user.user.dto.UserSearchRequest;
 import com.skuad.user.user.dto.UserSummaryResponse;
+import com.skuad.user.user.dto.UserUpdateRequest;
 import com.skuad.user.user.service.UserCommandService;
 import com.skuad.user.user.service.UserQueryService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -27,6 +28,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -44,7 +46,7 @@ public class UserController {
     // 사용자 조회 서비스: 본인 정보와 조건별 사용자 조회
     private final UserQueryService userQueryService;
 
-    // 사용자 등록 서비스: 역할과 소속 확인, 비밀번호 발급과 저장
+    // 사용자 등록/수정 서비스: 역할/소속 확인, 비밀번호 발급/변경과 세션 삭제
     private final UserCommandService userCommandService;
 
     // 본인 정보 조회: GET /api/users/me
@@ -391,6 +393,137 @@ public class UserController {
     ) {
         return CommonResponse.success(                  // 2. 공통 성공 응답 반환
                 userCommandService.register(request)    // 1. 역할과 소속 확인 후 사용자 등록
+        );
+    }
+
+    // 사용자 정보 수정: PATCH /api/users/{employeeNumber}
+    @Operation(
+            summary = "사용자 정보 수정",
+            description = """
+                    - ACTIVE ADMIN만 허용, 이름, 직급, 역할, 소속 중 전달한 필드만 변경하고 사번은 보존
+                    - 사번, 비밀번호, 상태와 강제 변경 의무는 수정할 수 없으며 전달하면 REQUEST_INVALID_FORMAT
+                    - 최종 역할과 소속 조합을 검증하고, 지점으로 소속을 바꿀 때만 Inventory로 활성 여부 확인
+                    - 역할이나 소속이 실제로 바뀌면 대상 사용자의 모든 세션 삭제, 이름과 직급만 바꾸면 세션 유지
+                    - ADMIN 계정은 이름과 직급만 수정 가능
+                    """,
+            security = @SecurityRequirement(name = "bearerAuth")
+    )
+    @ApiResponse(
+            responseCode = "200",
+            description = "사용자 정보 수정 성공 (수정 후 사용자 상세)",
+            useReturnTypeSchema = true,
+            content = @Content(
+                    mediaType = "application/json",
+                    examples = @ExampleObject(value = """
+                            {"success":true,"data":{"employeeNumber":"BR002","name":"정민수","position":"주임",
+                            "role":"HQ_STAFF","tenancyType":"HQ","tenancyCode":"HQ","status":"ACTIVE",
+                            "createdAt":"2026-12-16","lastLoginAt":null,"passwordChangedAt":null,
+                            "passwordChangeRequired":false},"error":null}
+                            """)
+            )
+    )
+    @ApiResponse(
+            responseCode = "400",
+            description = "VALIDATION_ERROR: 빈 수정 요청, 길이, 허용값과 null 조건 위반, "
+                    + "REQUEST_INVALID_FORMAT: 수정 금지 필드 전달 또는 잘못된 JSON, "
+                    + "USER_ROLE_TENANCY_MISMATCH: 최종 역할과 소속 불일치, "
+                    + "USER_TENANCY_INVALID: 없는 지점, 비활성 지점 또는 본사 창고 코드, "
+                    + "USER_ADMIN_PROTECTED: ADMIN 계정의 역할 또는 소속 변경",
+            content = @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CommonResponse.class),
+                    examples = {
+                            @ExampleObject(name = "VALIDATION_ERROR", value = """
+                                    {"success":false,"data":null,"error":{"code":"VALIDATION_ERROR",
+                                    "message":"요청 값이 올바르지 않습니다.","details":{"name":"이름을 입력해 주세요."}}}
+                                    """),
+                            @ExampleObject(name = "REQUEST_INVALID_FORMAT", value = """
+                                    {"success":false,"data":null,"error":{"code":"REQUEST_INVALID_FORMAT",
+                                    "message":"요청 형식이 올바르지 않습니다.","details":null}}
+                                    """),
+                            @ExampleObject(name = "USER_ROLE_TENANCY_MISMATCH", value = """
+                                    {"success":false,"data":null,"error":{"code":"USER_ROLE_TENANCY_MISMATCH",
+                                    "message":"역할과 소속이 일치하지 않습니다.","details":null}}
+                                    """),
+                            @ExampleObject(name = "USER_TENANCY_INVALID", value = """
+                                    {"success":false,"data":null,"error":{"code":"USER_TENANCY_INVALID",
+                                    "message":"사용할 수 없는 소속입니다.","details":null}}
+                                    """),
+                            @ExampleObject(name = "USER_ADMIN_PROTECTED", value = """
+                                    {"success":false,"data":null,"error":{"code":"USER_ADMIN_PROTECTED",
+                                    "message":"관리자 본인의 역할과 소속 변경, 정지 또는 비밀번호 초기화는 할 수 없습니다.","details":null}}
+                                    """)
+                    }
+            )
+    )
+    @ApiResponse(
+            responseCode = "401",
+            description = "AUTH_ACCESS_TOKEN_INVALID: Access 토큰 누락 또는 오류",
+            headers = @Header(name = "WWW-Authenticate", schema = @Schema(type = "string", example = "Bearer")),
+            content = @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CommonResponse.class),
+                    examples = @ExampleObject(value = """
+                            {"success":false,"data":null,"error":{"code":"AUTH_ACCESS_TOKEN_INVALID",
+                            "message":"인증이 필요합니다. 다시 로그인해 주세요.","details":null}}
+                            """)
+            )
+    )
+    @ApiResponse(
+            responseCode = "403",
+            description = "AUTH_PASSWORD_CHANGE_REQUIRED: PENDING 계정, AUTH_ACCESS_DENIED: ADMIN 외 역할",
+            content = @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CommonResponse.class),
+                    examples = {
+                            @ExampleObject(name = "AUTH_PASSWORD_CHANGE_REQUIRED", value = """
+                                    {"success":false,"data":null,"error":{"code":"AUTH_PASSWORD_CHANGE_REQUIRED",
+                                    "message":"비밀번호를 변경한 후 이용해 주세요.","details":null}}
+                                    """),
+                            @ExampleObject(name = "AUTH_ACCESS_DENIED", value = """
+                                    {"success":false,"data":null,"error":{"code":"AUTH_ACCESS_DENIED","message":"접근 권한이 없습니다.",
+                                    "details":null}}
+                                    """)
+                    }
+            )
+    )
+    @ApiResponse(
+            responseCode = "404",
+            description = "USER_NOT_FOUND: 대상 사번 없음",
+            content = @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CommonResponse.class),
+                    examples = @ExampleObject(value = """
+                            {"success":false,"data":null,"error":{"code":"USER_NOT_FOUND","message":"사용자를 찾을 수 없습니다.",
+                            "details":null}}
+                            """)
+            )
+    )
+    @ApiResponse(
+            responseCode = "503",
+            description = "USER_TENANCY_SERVICE_UNAVAILABLE: Inventory 장애, 시간 초과 또는 응답 이상, 변경 미반영",
+            content = @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CommonResponse.class),
+                    examples = @ExampleObject(value = """
+                            {"success":false,"data":null,"error":{"code":"USER_TENANCY_SERVICE_UNAVAILABLE",
+                            "message":"소속을 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.","details":null}}
+                            """)
+            )
+    )
+    @PatchMapping(
+            value = "/{employeeNumber}",
+            consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE
+    )
+    public CommonResponse<UserDetailResponse> update(
+            @Parameter(description = "사번 (수정 대상)", required = true, example = "BR002")
+            @PathVariable String employeeNumber,
+            // 이름, 직급, 역할, 소속 중 변경할 필드만 담은 요청 DTO
+            @Valid @RequestBody UserUpdateRequest request
+    ) {
+        return CommonResponse.success(                              // 2. 공통 성공 응답 반환
+                userCommandService.update(employeeNumber, request)  // 1. 검증과 소속 확인 후 사용자 정보 수정
         );
     }
 }
