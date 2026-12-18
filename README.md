@@ -94,7 +94,7 @@ docker run --rm --network skuad-user-local --env-file .env -p 127.0.0.1:18081:80
 - 기동 확인: [헬스 체크](http://localhost:18081/actuator/health)의 HTTP 200과 `status: "UP"`
 - API 문서: [Swagger](http://localhost:18081/swagger-ui.html)
 - 로그 확인: 실행 터미널
-- Inventory 연동: 단독 실행에서는 Inventory에 연결되지 않아 지점 사용자 등록은 503 (그 외 정상 동작), 연동은 Infra 통합 Compose에서 확인
+- Inventory 연동: 단독 실행에서는 Inventory에 연결되지 않아 지점 사용자 등록과 지점 소속 변경은 503 (그 외 정상 동작), 연동은 Infra 통합 Compose에서 확인
 - 애플리케이션 종료: `Ctrl+C`, 종료 후 애플리케이션 컨테이너 자동 제거
 - DB 종료: `docker stop skuad-user-db`, 볼륨에 데이터 유지
 
