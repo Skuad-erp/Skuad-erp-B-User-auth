@@ -58,6 +58,10 @@ public class UserCommandService {
     // 트랜잭션 실행 도구 (Spring Boot 자동 등록 빈): 수정의 락 이후 구간만 트랜잭션으로 실행
     private final TransactionTemplate transactionTemplate;
 
+
+
+    // === 사용자 등록 ===
+
     // 사용자 등록 (PENDING/강제 비밀번호 변경 의무 + AUTO일 경우 임시 비밀번호 원문 1회 반환)
     // Inventory 호출 동안 DB 연결을 잡지 않도록 전체 트랜잭션 없이 저장 단계만 Repository 트랜잭션 사용
     public UserCreateResponse register(UserCreateRequest request) {
@@ -129,6 +133,29 @@ public class UserCommandService {
                 temporaryPassword   // 임시 비밀번호 (1회 확인용): no-store로 브라우저/프록시 기록 X, 로그에도 *** 마스킹, 원문도 저장 X
         );
     }
+
+    // 무결성 오류의 원인 중 사번 UNIQUE 제약 위반 여부 확인
+    private boolean isEmployeeNumberDuplicate(DataIntegrityViolationException e) {
+        for (Throwable cause = e;       // 처음 발생한 예외부터 검사 시작
+             cause != null;             // 검사할 예외가 남아 있는 동안 반복
+             cause = cause.getCause()   // 현재 예외를 발생시킨 원인 예외로 이동
+        ) {
+
+            if (
+                    // 현재 검사 중인 예외가 Hibernate의 ConstraintViolationException(제약조건 위반 예외)인지 확인
+                    cause instanceof ConstraintViolationException violation
+                    // 사번 UNIQUE 제약조건 이름인지 확인
+                    && EMPLOYEE_NUMBER_UNIQUE.equalsIgnoreCase(violation.getConstraintName())) {
+                // 사번 UNIQUE 제약 위반을 찾으면 즉시 반복을 종료하고 true를 반환
+                return true;
+            }
+        }
+        return false;
+    }
+
+
+
+    // === 사용자 정보 수정 ===
 
     // 사용자 정보 수정 전에 필요한 검증, 준비 작업 (전달한 필드만 변경, 사번/상태/비밀번호 관련 값은 변경 불가)
     // Inventory 확인은 트랜잭션/락 적용 전 update에서만 하고,
@@ -224,6 +251,66 @@ public class UserCommandService {
         });
     }
 
+    // 최종 역할 결정 (요청에서 역할을 전달하면 요청 값 사용, 생략하면 현재 값 유지)
+    private UserRole finalRole(User user, UserUpdateRequest request) {
+        // 수정 요청의 역할 조회
+        Optional<String> role = request.getRole();
+
+        return role == null
+                ? user.getRole() // 역할을 생략한 경우 기존 역할 유지
+                : UserRole.valueOf(role.orElseThrow()); // 아니면 요청 역할을 UserRole Enum으로 변환하여 반환
+    }
+
+    // 최종 소속 코드 결정 (요청에서 소속 코드를 전달하면 요청 값 사용, 생략하면 현재 값 유지)
+    private String finalTenancyCode(User user, UserUpdateRequest request) {
+        // 수정 요청의 소속 코드 조회
+        Optional<String> tenancyCode = request.getTenancyCode();
+
+        return tenancyCode == null
+                ? user.getTenancyCode() // 소속 코드를 생략한 경우 기존 소속 유지
+                : tenancyCode.orElseThrow(); // 아니면 요청 소속 코드 반환
+    }
+
+    // ADMIN 계정 보호와 역할/소속 조합 검증
+    private void validateAffiliation(User user, UserRole role, String tenancyCode) {
+        // 수정 대상이 ADMIN 계정인지 확인
+        if (user.getRole() == UserRole.ADMIN
+                // 기존 ADMIN 역할 또는 소속을 변경하려는 경우
+                && (role != UserRole.ADMIN || !tenancyCode.equals(user.getTenancyCode()))) {
+            // ADMIN 계정은 이름과 직급만 수정할 수 있으므로 예외 발생
+            throw new BusinessException(ErrorCode.USER_ADMIN_PROTECTED);
+        }
+
+        // 수정 후 적용할 역할이 본사 역할인지 확인
+        boolean hqRole = HQ_TENANCY_CODE.equals(role.getTenancyType());
+        // 수정 후 적용할 소속이 본사인지 확인
+        boolean hqTenancy = HQ_TENANCY_CODE.equals(tenancyCode);
+
+        // 역할과 소속의 본사 여부가 일치하지 않으면 예외 발생
+        if (hqRole != hqTenancy) {
+            throw new BusinessException(ErrorCode.USER_ROLE_TENANCY_MISMATCH);
+        }
+    }
+
+    // Inventory 확인 필요 여부: 최종 역할이 지점이고 소속 코드가 현재 값과 다른 경우
+    // (소속이 유지되는 역할 변경과 같은 소속 재전송은 미확인)
+    private boolean needsBranchCheck(
+            User user,          // 현재 DB에서 조회한 사용자 엔티티
+            UserRole role,      // 수정 후 적용할 최종 역할
+            String tenancyCode  // 수정 후 적용할 최종 소속 코드
+    ) {
+        // 두 조건을 모두 만족하면 true
+        return
+                // 수정 후 적용할 역할이 지점 역할
+                !HQ_TENANCY_CODE.equals(role.getTenancyType())
+                // 수정 후 적용할 소속 코드가 현재 소속 코드와 불일치
+                && !tenancyCode.equals(user.getTenancyCode());
+    }
+
+
+
+    // === 사용자 정지/해제/비밀번호 초기화 ===
+
     // 사용자 정지 (이미 정지된 대상은 변경 없이 현재 상태 반환)
     // 단일 트랜잭션: 세션 삭제나 커밋이 실패하면 상태 변경도 함께 롤백
     @Transactional
@@ -302,80 +389,5 @@ public class UserCommandService {
         if (user.getRole() == UserRole.ADMIN) {
             throw new BusinessException(ErrorCode.USER_ADMIN_PROTECTED);
         }
-    }
-
-    // 최종 역할 결정 (요청에서 역할을 전달하면 요청 값 사용, 생략하면 현재 값 유지)
-    private UserRole finalRole(User user, UserUpdateRequest request) {
-        // 수정 요청의 역할 조회
-        Optional<String> role = request.getRole();
-
-        return role == null
-                ? user.getRole() // 역할을 생략한 경우 기존 역할 유지
-                : UserRole.valueOf(role.orElseThrow()); // 아니면 요청 역할을 UserRole Enum으로 변환하여 반환
-    }
-
-    // 최종 소속 코드 결정 (요청에서 소속 코드를 전달하면 요청 값 사용, 생략하면 현재 값 유지)
-    private String finalTenancyCode(User user, UserUpdateRequest request) {
-        // 수정 요청의 소속 코드 조회
-        Optional<String> tenancyCode = request.getTenancyCode();
-
-        return tenancyCode == null
-                ? user.getTenancyCode() // 소속 코드를 생략한 경우 기존 소속 유지
-                : tenancyCode.orElseThrow(); // 아니면 요청 소속 코드 반환
-    }
-
-    // ADMIN 계정 보호와 역할/소속 조합 검증
-    private void validateAffiliation(User user, UserRole role, String tenancyCode) {
-        // 수정 대상이 ADMIN 계정인지 확인
-        if (user.getRole() == UserRole.ADMIN
-                // 기존 ADMIN 역할 또는 소속을 변경하려는 경우
-                && (role != UserRole.ADMIN || !tenancyCode.equals(user.getTenancyCode()))) {
-            // ADMIN 계정은 이름과 직급만 수정할 수 있으므로 예외 발생
-            throw new BusinessException(ErrorCode.USER_ADMIN_PROTECTED);
-        }
-
-        // 수정 후 적용할 역할이 본사 역할인지 확인
-        boolean hqRole = HQ_TENANCY_CODE.equals(role.getTenancyType());
-        // 수정 후 적용할 소속이 본사인지 확인
-        boolean hqTenancy = HQ_TENANCY_CODE.equals(tenancyCode);
-
-        // 역할과 소속의 본사 여부가 일치하지 않으면 예외 발생
-        if (hqRole != hqTenancy) {
-            throw new BusinessException(ErrorCode.USER_ROLE_TENANCY_MISMATCH);
-        }
-    }
-
-    // Inventory 확인 필요 여부: 최종 역할이 지점이고 소속 코드가 현재 값과 다른 경우
-    // (소속이 유지되는 역할 변경과 같은 소속 재전송은 미확인)
-    private boolean needsBranchCheck(
-            User user,          // 현재 DB에서 조회한 사용자 엔티티
-            UserRole role,      // 수정 후 적용할 최종 역할
-            String tenancyCode  // 수정 후 적용할 최종 소속 코드
-    ) {
-        // 두 조건을 모두 만족하면 true
-        return
-                // 수정 후 적용할 역할이 지점 역할
-                !HQ_TENANCY_CODE.equals(role.getTenancyType())
-                // 수정 후 적용할 소속 코드가 현재 소속 코드와 불일치
-                && !tenancyCode.equals(user.getTenancyCode());
-    }
-
-    // 무결성 오류의 원인 중 사번 UNIQUE 제약 위반 여부 확인
-    private boolean isEmployeeNumberDuplicate(DataIntegrityViolationException e) {
-        for (Throwable cause = e;       // 처음 발생한 예외부터 검사 시작
-             cause != null;             // 검사할 예외가 남아 있는 동안 반복
-             cause = cause.getCause()   // 현재 예외를 발생시킨 원인 예외로 이동
-        ) {
-
-            if (
-                    // 현재 검사 중인 예외가 Hibernate의 ConstraintViolationException(제약조건 위반 예외)인지 확인
-                    cause instanceof ConstraintViolationException violation
-                    // 사번 UNIQUE 제약조건 이름인지 확인
-                    && EMPLOYEE_NUMBER_UNIQUE.equalsIgnoreCase(violation.getConstraintName())) {
-                // 사번 UNIQUE 제약 위반을 찾으면 즉시 반복을 종료하고 true를 반환
-                return true;
-            }
-        }
-        return false;
     }
 }
