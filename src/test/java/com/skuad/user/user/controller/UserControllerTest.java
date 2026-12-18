@@ -11,7 +11,9 @@ import com.skuad.user.user.domain.UserRole;
 import com.skuad.user.user.domain.UserStatus;
 import com.skuad.user.user.dto.UserCreateResponse;
 import com.skuad.user.user.dto.UserDetailResponse;
+import com.skuad.user.user.dto.UserPasswordResetResponse;
 import com.skuad.user.user.dto.UserSearchRequest;
+import com.skuad.user.user.dto.UserStatusResponse;
 import com.skuad.user.user.dto.UserUpdateRequest;
 import com.skuad.user.user.service.UserCommandService;
 import com.skuad.user.user.service.UserQueryService;
@@ -57,7 +59,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-// 사용자 조회, 등록과 수정 API의 권한, 입력 검증과 응답 JSON 검증
+// 사용자 조회, 등록, 수정, 정지/해제/비밀번호 초기화 API의 권한, 입력 검증과 응답 JSON 검증
 @WebMvcTest(UserController.class)
 @Import({SecurityConfig.class, SecurityExceptionHandler.class, GlobalExceptionHandler.class})
 class UserControllerTest {
@@ -414,6 +416,76 @@ class UserControllerTest {
         when(userCommandService.update(eq("BR002"), any())).thenThrow(new BusinessException(errorCode));
 
         mockMvc.perform(update("{\"role\":\"HQ_STAFF\"}").with(user(UserRole.ADMIN, "ACTIVE")))
+                .andExpect(status().is(httpStatus))
+                .andExpect(jsonPath("$.error.code").value(errorCode.name()));
+    }
+
+    // ADMIN의 본문 없는 정지/해제는 200과 처리 후 상태 결과
+    @Test
+    @DisplayName("ADMIN 정지와 해제의 본문 없는 요청 200과 상태 결과")
+    void ADMIN_정지와_해제의_본문_없는_요청_200과_상태_결과() throws Exception {
+        when(userCommandService.suspend("BR002"))
+                .thenReturn(new UserStatusResponse("BR002", UserStatus.SUSPENDED, false));
+        when(userCommandService.resume("BR002"))
+                .thenReturn(new UserStatusResponse("BR002", UserStatus.PENDING, true));
+
+        mockMvc.perform(post("/api/users/BR002/suspend").with(user(UserRole.ADMIN, "ACTIVE")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.employeeNumber").value("BR002"))
+                .andExpect(jsonPath("$.data.status").value("SUSPENDED"))
+                .andExpect(jsonPath("$.data.passwordChangeRequired").value(false));
+        mockMvc.perform(post("/api/users/BR002/resume").with(user(UserRole.ADMIN, "ACTIVE")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PENDING"))
+                .andExpect(jsonPath("$.data.passwordChangeRequired").value(true));
+    }
+
+    // 초기화 성공은 200과 캐시 방지 헤더, 임시 비밀번호는 응답 본문으로 1회 전달
+    @Test
+    @DisplayName("ADMIN 비밀번호 초기화 200과 no-store 및 임시 비밀번호")
+    void ADMIN_비밀번호_초기화_200과_no_store_및_임시_비밀번호() throws Exception {
+        when(userCommandService.resetPassword("BR002"))
+                .thenReturn(new UserPasswordResetResponse("BR002", UserStatus.PENDING, true, "Temp2345abcd"));
+
+        mockMvc.perform(post("/api/users/BR002/password-reset").with(user(UserRole.ADMIN, "ACTIVE")))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")))
+                .andExpect(jsonPath("$.data.status").value("PENDING"))
+                .andExpect(jsonPath("$.data.passwordChangeRequired").value(true))
+                .andExpect(jsonPath("$.data.temporaryPassword").value("Temp2345abcd"));
+    }
+
+    // ADMIN 외 역할과 PENDING ADMIN은 정지/해제/비밀번호 초기화 차단
+    @ParameterizedTest
+    @CsvSource({
+            "suspend,HQ_MANAGER,ACTIVE,AUTH_ACCESS_DENIED", "resume,BRANCH_STAFF,ACTIVE,AUTH_ACCESS_DENIED",
+            "password-reset,HQ_STAFF,ACTIVE,AUTH_ACCESS_DENIED", "suspend,ADMIN,PENDING,AUTH_PASSWORD_CHANGE_REQUIRED",
+            "resume,ADMIN,PENDING,AUTH_PASSWORD_CHANGE_REQUIRED", "password-reset,ADMIN,PENDING,AUTH_PASSWORD_CHANGE_REQUIRED"
+    })
+    @DisplayName("ADMIN 외 역할과 PENDING의 상태 변경 403")
+    void ADMIN_외_역할과_PENDING의_상태_변경_403(String action, UserRole role, String status, String code) throws Exception {
+        mockMvc.perform(post("/api/users/BR002/" + action).with(user(role, status)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value(code));
+        verifyNoInteractions(userCommandService);
+    }
+
+    // 서비스의 ADMIN 보호와 대상 없음 오류는 각 HTTP 상태와 오류 코드로 반환
+    @ParameterizedTest
+    @CsvSource({
+            "suspend,USER_ADMIN_PROTECTED,400", "password-reset,USER_ADMIN_PROTECTED,400",
+            "suspend,USER_NOT_FOUND,404", "resume,USER_NOT_FOUND,404", "password-reset,USER_NOT_FOUND,404"
+    })
+    @DisplayName("상태 변경 업무 오류의 상태와 오류 코드")
+    void 상태_변경_업무_오류의_상태와_오류_코드(String action, ErrorCode errorCode, int httpStatus) throws Exception {
+        BusinessException exception = new BusinessException(errorCode);
+        switch (action) {
+            case "suspend" -> when(userCommandService.suspend("BR002")).thenThrow(exception);
+            case "resume" -> when(userCommandService.resume("BR002")).thenThrow(exception);
+            default -> when(userCommandService.resetPassword("BR002")).thenThrow(exception);
+        }
+
+        mockMvc.perform(post("/api/users/BR002/" + action).with(user(UserRole.ADMIN, "ACTIVE")))
                 .andExpect(status().is(httpStatus))
                 .andExpect(jsonPath("$.error.code").value(errorCode.name()));
     }

@@ -60,8 +60,8 @@ public enum ErrorCode {
     // 본사 역할의 지점 소속 또는 지점 역할의 본사 소속 지정
     USER_ROLE_TENANCY_MISMATCH(HttpStatus.BAD_REQUEST, "역할과 소속이 일치하지 않습니다."),
 
-    // ADMIN 계정의 역할 또는 소속 변경 거부
-    USER_ADMIN_PROTECTED(HttpStatus.BAD_REQUEST, "관리자 본인의 역할/소속 변경, 정지/비밀번호 초기화는 불가능합니다."),
+    // ADMIN 계정의 역할/소속 변경, 정지/비밀번호 초기화 거부
+    USER_ADMIN_PROTECTED(HttpStatus.BAD_REQUEST, "관리자 본인의 역할 및 소속 변경, 정지 및 비밀번호 초기화는 불가능합니다."),
 
     // Inventory 확인 결과 없는 지점, 비활성 지점 또는 본사 창고 코드
     USER_TENANCY_INVALID(HttpStatus.BAD_REQUEST, "사용할 수 없는 소속입니다."),

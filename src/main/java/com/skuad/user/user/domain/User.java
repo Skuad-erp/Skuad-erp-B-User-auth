@@ -127,4 +127,29 @@ public class User {
             this.status = UserStatus.ACTIVE;
         }
     }
+
+    // 계정 정지 상태(SUSPENDED)로 변경, 그 외 값은 유지 (Dirty Checking: JPA 변경 감지로 DB에 반영)
+    public void suspend() {
+        this.status = UserStatus.SUSPENDED;
+    }
+
+    // 정지 해제: 변경 의무가 남아 있으면 PENDING, 없으면 ACTIVE (Dirty Checking: JPA 변경 감지로 DB에 반영)
+    // 호출하는 쪽에서 정지 상태를 확인해야 함
+    public void resume() {
+        this.status =
+                this.passwordChangeRequired
+                ? UserStatus.PENDING
+                : UserStatus.ACTIVE;
+    }
+
+    // 임시 비밀번호 해시 저장과 변경 의무 설정: SUSPENDED는 유지, 그 외는 PENDING 전환 (Dirty Checking: JPA 변경 감지로 DB에 반영)
+    // 사용자가 직접 바꾼 시각이 아니므로 비밀번호 마지막 변경 시각은 유지
+    public void resetPassword(String passwordHash) {
+        this.passwordHash = passwordHash;
+        this.passwordChangeRequired = true;
+
+        if (this.status != UserStatus.SUSPENDED) {
+            this.status = UserStatus.PENDING;
+        }
+    }
 }

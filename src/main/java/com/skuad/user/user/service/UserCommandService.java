@@ -10,6 +10,8 @@ import com.skuad.user.user.domain.UserStatus;
 import com.skuad.user.user.dto.UserCreateRequest;
 import com.skuad.user.user.dto.UserCreateResponse;
 import com.skuad.user.user.dto.UserDetailResponse;
+import com.skuad.user.user.dto.UserPasswordResetResponse;
+import com.skuad.user.user.dto.UserStatusResponse;
 import com.skuad.user.user.dto.UserUpdateRequest;
 import com.skuad.user.user.password.TemporaryPasswordGenerator;
 import com.skuad.user.user.repository.UserRepository;
@@ -18,12 +20,13 @@ import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.util.Optional;
 
-// ADMIN의 사용자 등록과 정보 수정 (역할과 소속 조합 확인, Inventory 지점 확인, 비밀번호 발급/변경과 세션 삭제)
+// ADMIN의 사용자 등록, 정보 수정, 정지/해제/비밀번호 초기화 (역할과 소속 조합 확인, Inventory 지점 확인, 비밀번호 발급/변경과 세션 삭제)
 @Service
 @RequiredArgsConstructor
 public class UserCommandService {
@@ -34,7 +37,7 @@ public class UserCommandService {
     // 사번 UNIQUE 제약 이름: DB 저장 오류 발생시 어떤 제약조건을 위반한 것인지 식별하기 위해 사용(동시 등록의 중복 사번만 구분)
     private static final String EMPLOYEE_NUMBER_UNIQUE = "uk_users_employee_number";
 
-    // 사용자 Repository: 사번 중복 확인, 신규 계정 저장, 수정 대상의 조회 및 락 획득
+    // 사용자 Repository: 사번 중복 확인, 신규 계정 저장, 수정, 정지/해제/비밀번호 초기화 대상의 조회 및 락 획득
     private final UserRepository userRepository;
 
     // Inventory 소속 확인 클라이언트: 지점 역할의 소속 존재와 활성 여부 확인
@@ -49,7 +52,7 @@ public class UserCommandService {
     // Clock: UTC 기준 등록 시각 계산
     private final Clock clock;
 
-    // Refresh 토큰 Repository: 역할/소속 변경 시 대상 사용자의 기존 세션 삭제
+    // Refresh 토큰 Repository: 역할/소속 변경, 정지/비밀번호 초기화 시 대상 사용자의 기존 세션 삭제
     private final RefreshTokenRepository refreshTokenRepository;
 
     // 트랜잭션 실행 도구 (Spring Boot 자동 등록 빈): 수정의 락 이후 구간만 트랜잭션으로 실행
@@ -174,7 +177,8 @@ public class UserCommandService {
     ) {
         // transactionTemplate: @Transactional과 같은 기능 + 원하는 코드 구간을 status로 직접 지정 가능
         return transactionTemplate.execute(status -> {
-            // 사용자 락 획득(ForUpdate): 같은 사용자의 로그인, 재발급, 비밀번호 변경과 충돌하지 않도록 함
+            // 사용자 락 획득(ForUpdate): 같은 사용자의 로그인, 재발급, 비밀번호 변경과 충돌하지 않도록 같은 순서로 처리
+            // (수정 전 역할/소속으로 새 토큰 발급 방지)
             User user = userRepository.findByEmployeeNumberForUpdate(employeeNumber)
                     .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
 
@@ -210,6 +214,7 @@ public class UserCommandService {
             ) {
                 // 사용자 엔티티에 최종 역할/소속 코드를 적용 (Dirty Checking: JPA 변경 감지로 DB에 반영)
                 user.changeAffiliation(lockedRole, lockedTenancyCode);
+
                 // 수정 대상 사용자의 모든 로그인 세션 삭제 (토큰 내부 클레임이 수정 전이기 때문)
                 refreshTokenRepository.deleteAllByUser_Id(user.getId());
             }
@@ -217,6 +222,86 @@ public class UserCommandService {
             // 응답 변환: 트랜잭션 안에서 변환하고 커밋 성공 후 반환
             return Optional.of(UserDetailResponse.from(user));
         });
+    }
+
+    // 사용자 정지 (이미 정지된 대상은 변경 없이 현재 상태 반환)
+    // 단일 트랜잭션: 세션 삭제나 커밋이 실패하면 상태 변경도 함께 롤백
+    @Transactional
+    public UserStatusResponse suspend(String employeeNumber) {
+        // 사용자 락 획득(ForUpdate): 같은 사용자의 로그인, 재발급, 비밀번호 변경과 충돌하지 않도록 같은 순서로 처리
+        // (정지 후 새 세션 생성 방지)
+        User user = userRepository.findByEmployeeNumberForUpdate(employeeNumber)
+                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
+
+        // 단일 관리자 계정 보호: 정지 대상이 ADMIN 계정이라면 예외 발생 및 작업 수행 X
+        rejectAdmin(user);
+
+        // 현재 사용자 상태가 이미 정지 상태인지 확인 (이미 정지된 사용자는 변경 생략)
+        if (user.getStatus() != UserStatus.SUSPENDED) {
+            // 계정 정지: 사용자 상태를 SUSPENDED로 변경 (Dirty Checking: JPA 변경 감지로 DB에 반영)
+            user.suspend();
+            // 정지 대상 사용자의 모든 로그인 세션 삭제
+            refreshTokenRepository.deleteAllByUser_Id(user.getId());
+        }
+
+        // 정지 결과(현재 사용자 엔티티)를 UserStatusResponse 응답 DTO로 변환하여 반환
+        return UserStatusResponse.from(user);
+    }
+
+    // 사용자 정지 해제 (정지 상태가 아니면 변경 없이 현재 상태 반환, 기존 세션 복구와 토큰 발급 없음)
+    @Transactional
+    public UserStatusResponse resume(String employeeNumber) {
+        // 사용자 락 획득(ForUpdate): 같은 사용자의 정지/비밀번호 초기화와 충돌하지 않도록 같은 순서로 처리
+        // (상태 변경 덮어쓰기 방지)
+        User user = userRepository.findByEmployeeNumberForUpdate(employeeNumber)
+                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
+
+        // 현재 사용자 상태가 정지 상태가 맞는지 확인 (정지 상태가 아니면 변경 생략)
+        if (user.getStatus() == UserStatus.SUSPENDED) {
+            // 정지 해제: 강제 비밀번호 변경 의무에 따라 PENDING/ACTIVE로 변경E (Dirty Checking: JPA 변경 감지로 DB에 반영)
+            user.resume();
+        }
+
+        // 정지 해제 결과(현재 사용자 엔티티)를 UserStatusResponse 응답 DTO로 변환하여 반환
+        return UserStatusResponse.from(user);
+    }
+
+    // 사용자 비밀번호 초기화 (호출할 때마다 새 임시 비밀번호 발급, 원문은 응답에서만 1회 반환)
+    // 단일 트랜잭션: 세션 삭제나 커밋이 실패하면 비밀번호와 상태 변경도 함께 롤백
+    @Transactional
+    public UserPasswordResetResponse resetPassword(String employeeNumber) {
+        // 사용자 락 획득(ForUpdate): 같은 사용자의 로그인, 재발급, 비밀번호 변경과 충돌하지 않도록 같은 순서로 처리
+        // (이전 비밀번호로 새 세션 생성 또는 임시 비밀번호 덮어쓰기 방지)
+        User user = userRepository.findByEmployeeNumberForUpdate(employeeNumber)
+                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
+
+        // 단일 관리자 계정 보호: 초기화 대상이 ADMIN 계정이라면 예외 발생 및 작업 수행 X
+        rejectAdmin(user);
+
+        // 새 임시 비밀번호 발급: 원문은 응답에만 담고 DB에는 해시만 저장
+        String temporaryPassword = temporaryPasswordGenerator.generate();
+
+        // 비밀번호 초기화
+        user.resetPassword(                                 // 2. 사용자 엔티티에 적용 (Dirty Checking: JPA 변경 감지로 DB에 반영)
+                passwordEncoder.encode(temporaryPassword)   // 1. 임시 비밀번호 해시 생성
+        );
+
+        // 초기화 대상 사용자의 모든 로그인 세션 삭제 (이전 비밀번호로 만든 세션을 모두 종료)
+        refreshTokenRepository.deleteAllByUser_Id(user.getId());
+
+        // 비밀번호 초기화 결과를 응답 DTO로 변환하여 반환
+        // Spring Security 기본 보안 헤더: 모든 응답 'Cache-Control: no-cache, no-store, max-age=0, must-revalidate' 포함
+        return UserPasswordResetResponse.of(
+                user,               // 사용자 엔티티
+                temporaryPassword   // 임시 비밀번호 (1회 확인용): no-store로 브라우저/프록시 기록 X, 로그에도 *** 마스킹, 원문도 저장 X
+        );
+    }
+
+    // ADMIN 계정의 정지/비밀번호 초기화 거부
+    private void rejectAdmin(User user) {
+        if (user.getRole() == UserRole.ADMIN) {
+            throw new BusinessException(ErrorCode.USER_ADMIN_PROTECTED);
+        }
     }
 
     // 최종 역할 결정 (요청에서 역할을 전달하면 요청 값 사용, 생략하면 현재 값 유지)

@@ -16,6 +16,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasItems;
 import static org.hamcrest.Matchers.hasSize;
@@ -273,6 +274,31 @@ class SwaggerConfigTest {
                 .andExpect(jsonPath(request + ".properties.tenancyCode.maxLength").value(20))
                 .andExpect(jsonPath(request + ".properties.employeeNumber").doesNotExist())
                 .andExpect(jsonPath(request + ".properties.present").doesNotExist());
+    }
+
+    // 정지/해제/비밀번호 초기화의 Bearer 인증, 본문 없는 요청, ADMIN 보호 예시와 초기화 응답의 임시 비밀번호 검증
+    @Test
+    @DisplayName("사용자 정지, 해제와 비밀번호 초기화 명세")
+    void 사용자_정지_해제와_비밀번호_초기화_명세() throws Exception {
+        String suspend = "$.paths['/api/users/{employeeNumber}/suspend'].post";
+        String resume = "$.paths['/api/users/{employeeNumber}/resume'].post";
+        String reset = "$.paths['/api/users/{employeeNumber}/password-reset'].post";
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(suspend + ".security[0].bearerAuth").isArray())
+                .andExpect(jsonPath(resume + ".security[0].bearerAuth").isArray())
+                .andExpect(jsonPath(reset + ".security[0].bearerAuth").isArray())
+                .andExpect(jsonPath(suspend + ".requestBody").doesNotExist())
+                .andExpect(jsonPath(resume + ".requestBody").doesNotExist())
+                .andExpect(jsonPath(reset + ".requestBody").doesNotExist())
+                .andExpect(jsonPath(suspend + ".responses['400'].description").value(containsString("USER_ADMIN_PROTECTED")))
+                .andExpect(jsonPath(reset + ".responses['400'].description").value(containsString("USER_ADMIN_PROTECTED")))
+                .andExpect(jsonPath(resume + ".responses['400']").doesNotExist())
+                .andExpect(jsonPath(resume + ".responses['404']").exists())
+                .andExpect(jsonPath("$.components.schemas.UserStatusResponse.required")
+                        .value(hasItems("employeeNumber", "status", "passwordChangeRequired")))
+                .andExpect(jsonPath("$.components.schemas.UserPasswordResetResponse.required")
+                        .value(hasItem("temporaryPassword")));
     }
 
     // 정렬 기준에 없는 테스트용 태그 사이의 기존 순서 유지 확인

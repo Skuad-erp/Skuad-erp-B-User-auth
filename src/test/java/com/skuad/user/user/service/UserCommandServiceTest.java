@@ -10,10 +10,13 @@ import com.skuad.user.user.domain.UserStatus;
 import com.skuad.user.user.dto.UserCreateRequest;
 import com.skuad.user.user.dto.UserCreateResponse;
 import com.skuad.user.user.dto.UserDetailResponse;
+import com.skuad.user.user.dto.UserPasswordResetResponse;
+import com.skuad.user.user.dto.UserStatusResponse;
 import com.skuad.user.user.dto.UserUpdateRequest;
 import com.skuad.user.user.password.TemporaryPasswordGenerator;
 import com.skuad.user.user.repository.UserRepository;
 import org.hibernate.exception.ConstraintViolationException;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -46,7 +49,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-// 사용자 등록과 수정의 역할과 소속 확인, Inventory 호출 조건, 비밀번호 발급, 저장값과 세션 삭제 검증
+// 사용자 등록, 수정, 정지/해제/비밀번호 초기화의 역할과 소속 확인, Inventory 호출 조건, 비밀번호 발급, 저장값과 세션 삭제 검증
 class UserCommandServiceTest {
 
     // 등록 시각 기준 (UTC)
@@ -64,13 +67,13 @@ class UserCommandServiceTest {
     // 비밀번호 해시 도구 대역: 해시할 원문 확인
     private PasswordEncoder passwordEncoder;
 
-    // Refresh 토큰 Repository 대역: 역할이나 소속 변경 시 세션 삭제 호출 확인
+    // Refresh 토큰 Repository 대역: 역할이나 소속 변경, 정지/비밀번호 초기화 시 세션 삭제 호출 확인
     private RefreshTokenRepository refreshTokenRepository;
 
     // 트랜잭션 관리자 대역: 수정 실패 시 롤백 요청 확인
     private PlatformTransactionManager transactionManager;
 
-    // 사용자 등록과 수정 서비스: 고정 Clock과 대역으로 등록, 수정 분기 검증
+    // 사용자 등록과 수정 서비스: 고정 Clock과 대역으로 등록, 수정, 정지/해제/비밀번호 초기화 분기 검증
     private UserCommandService service;
 
     // 고정 임시 비밀번호와 단순 해시 규칙으로 서비스 구성
@@ -370,6 +373,128 @@ class UserCommandServiceTest {
         assertThat(latest.getName()).isEqualTo("기존이름");
         verify(transactionManager).rollback(any());
         verify(refreshTokenRepository, never()).deleteAllByUser_Id(any());
+    }
+
+    // 정지는 강제 변경 의무를 유지한 채 SUSPENDED로 바꾸고 전체 세션 삭제
+    @ParameterizedTest
+    @CsvSource({"ACTIVE, false", "PENDING, true"})
+    @DisplayName("정지의 SUSPENDED 전환과 변경 의무 유지 및 세션 삭제")
+    void 정지의_SUSPENDED_전환과_변경_의무_유지_및_세션_삭제(UserStatus status, boolean passwordChangeRequired) {
+        User user = givenLockedUser(UserRole.BRANCH_STAFF, status, passwordChangeRequired);
+
+        UserStatusResponse response = service.suspend("BR006");
+
+        assertThat(response.status()).isEqualTo(UserStatus.SUSPENDED);
+        assertThat(response.passwordChangeRequired()).isEqualTo(passwordChangeRequired);
+        verify(refreshTokenRepository).deleteAllByUser_Id(user.getId());
+    }
+
+    // 이미 정지된 대상의 정지는 변경 없이 현재 상태 반환
+    @Test
+    @DisplayName("이미 정지된 대상 정지의 현재 상태 반환과 세션 삭제 생략")
+    void 이미_정지된_대상_정지의_현재_상태_반환과_세션_삭제_생략() {
+        givenLockedUser(UserRole.BRANCH_STAFF, UserStatus.SUSPENDED, false);
+
+        UserStatusResponse response = service.suspend("BR006");
+
+        assertThat(response.status()).isEqualTo(UserStatus.SUSPENDED);
+        verify(refreshTokenRepository, never()).deleteAllByUser_Id(any());
+    }
+
+    // 정지 해제는 강제 변경 의무가 남아 있으면 PENDING, 없으면 ACTIVE로 전환하고 세션은 건드리지 않음
+    @ParameterizedTest
+    @CsvSource({"true, PENDING", "false, ACTIVE"})
+    @DisplayName("정지 해제의 변경 의무에 따른 상태 전환")
+    void 정지_해제의_변경_의무에_따른_상태_전환(boolean passwordChangeRequired, UserStatus expected) {
+        givenLockedUser(UserRole.BRANCH_STAFF, UserStatus.SUSPENDED, passwordChangeRequired);
+
+        UserStatusResponse response = service.resume("BR006");
+
+        assertThat(response.status()).isEqualTo(expected);
+        assertThat(response.passwordChangeRequired()).isEqualTo(passwordChangeRequired);
+        verifyNoInteractions(refreshTokenRepository);
+    }
+
+    // 정지 상태가 아닌 대상의 해제는 ADMIN을 포함해 변경 없이 현재 상태 반환
+    @ParameterizedTest
+    @CsvSource({"BRANCH_STAFF, PENDING", "BRANCH_STAFF, ACTIVE", "ADMIN, ACTIVE"})
+    @DisplayName("정지 상태가 아닌 대상 해제의 현재 상태 반환")
+    void 정지_상태가_아닌_대상_해제의_현재_상태_반환(UserRole role, UserStatus status) {
+        givenLockedUser(role, status, status == UserStatus.PENDING);
+
+        UserStatusResponse response = service.resume("BR006");
+
+        assertThat(response.status()).isEqualTo(status);
+        verifyNoInteractions(refreshTokenRepository);
+    }
+
+    // 초기화는 새 임시 비밀번호 해시와 변경 의무를 저장하고 PENDING 전환, 마지막 변경 시각은 유지
+    @Test
+    @DisplayName("초기화의 임시 비밀번호 해시 저장과 PENDING 전환 및 세션 삭제")
+    void 초기화의_임시_비밀번호_해시_저장과_PENDING_전환_및_세션_삭제() {
+        User user = givenLockedUser(UserRole.BRANCH_STAFF, UserStatus.ACTIVE, false);
+        Instant changedAt = NOW.minusSeconds(3600);
+        user.changePassword("old-hash", changedAt);
+
+        UserPasswordResetResponse response = service.resetPassword("BR006");
+
+        assertThat(response.temporaryPassword()).isEqualTo("Temp2345abcd");
+        assertThat(response.status()).isEqualTo(UserStatus.PENDING);
+        assertThat(response.passwordChangeRequired()).isTrue();
+        assertThat(user.getPasswordHash()).isEqualTo("hash:Temp2345abcd");
+        assertThat(user.getPasswordChangedAt()).isEqualTo(changedAt);
+        verify(refreshTokenRepository).deleteAllByUser_Id(user.getId());
+    }
+
+    // 정지된 대상의 초기화는 SUSPENDED를 유지한 채 비밀번호와 변경 의무만 변경
+    @Test
+    @DisplayName("정지된 대상 초기화의 SUSPENDED 유지")
+    void 정지된_대상_초기화의_SUSPENDED_유지() {
+        givenLockedUser(UserRole.BRANCH_STAFF, UserStatus.SUSPENDED, false);
+
+        UserPasswordResetResponse response = service.resetPassword("BR006");
+
+        assertThat(response.status()).isEqualTo(UserStatus.SUSPENDED);
+        assertThat(response.passwordChangeRequired()).isTrue();
+    }
+
+    // ADMIN 계정의 정지/비밀번호 초기화는 상태, 비밀번호와 세션 변경 없이 거부
+    @Test
+    @DisplayName("ADMIN 정지와 초기화의 거부와 변경 없음")
+    void ADMIN_정지와_초기화의_거부와_변경_없음() {
+        User admin = givenLockedUser(UserRole.ADMIN, UserStatus.ACTIVE, false);
+
+        assertBusinessError(() -> service.suspend("BR006"), ErrorCode.USER_ADMIN_PROTECTED);
+        assertBusinessError(() -> service.resetPassword("BR006"), ErrorCode.USER_ADMIN_PROTECTED);
+        assertThat(admin.getStatus()).isEqualTo(UserStatus.ACTIVE);
+        assertThat(admin.getPasswordHash()).isEqualTo("hash");
+        verifyNoInteractions(refreshTokenRepository, passwordEncoder);
+    }
+
+    // 대상 사번이 없으면 정지/해제/비밀번호 초기화 모두 404
+    @Test
+    @DisplayName("없는 사번 정지, 해제와 초기화의 404")
+    void 없는_사번_정지_해제와_초기화의_404() {
+        when(userRepository.findByEmployeeNumberForUpdate("BR006")).thenReturn(Optional.empty());
+
+        assertBusinessError(() -> service.suspend("BR006"), ErrorCode.USER_NOT_FOUND);
+        assertBusinessError(() -> service.resume("BR006"), ErrorCode.USER_NOT_FOUND);
+        assertBusinessError(() -> service.resetPassword("BR006"), ErrorCode.USER_NOT_FOUND);
+    }
+
+    // 락 조회가 반환할 상태 변경 대상 사용자 지정 (사번 BR006, 소속은 역할에 맞춰 지정)
+    private User givenLockedUser(UserRole role, UserStatus status, boolean passwordChangeRequired) {
+        String tenancyCode = "HQ".equals(role.getTenancyType()) ? "HQ" : "WH-BR-001";
+        User user = new User("BR006", "기존이름", "직원", "hash", role, tenancyCode, status, passwordChangeRequired, NOW);
+        when(userRepository.findByEmployeeNumberForUpdate("BR006")).thenReturn(Optional.of(user));
+        return user;
+    }
+
+    // 지정한 오류 코드의 업무 예외 발생 확인 (정지/해제/비밀번호 초기화)
+    private void assertBusinessError(ThrowingCallable action, ErrorCode errorCode) {
+        assertThatThrownBy(action)
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(errorCode));
     }
 
     // 수정 대상 사용자 생성 (사번 BR006, 이름과 직급 고정, ACTIVE)

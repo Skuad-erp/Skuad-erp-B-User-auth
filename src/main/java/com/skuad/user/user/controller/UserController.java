@@ -5,7 +5,9 @@ import com.skuad.user.global.response.ListResponse;
 import com.skuad.user.user.dto.UserCreateRequest;
 import com.skuad.user.user.dto.UserCreateResponse;
 import com.skuad.user.user.dto.UserDetailResponse;
+import com.skuad.user.user.dto.UserPasswordResetResponse;
 import com.skuad.user.user.dto.UserSearchRequest;
+import com.skuad.user.user.dto.UserStatusResponse;
 import com.skuad.user.user.dto.UserSummaryResponse;
 import com.skuad.user.user.dto.UserUpdateRequest;
 import com.skuad.user.user.service.UserCommandService;
@@ -451,7 +453,7 @@ public class UserController {
                                     """),
                             @ExampleObject(name = "USER_ADMIN_PROTECTED", value = """
                                     {"success":false,"data":null,"error":{"code":"USER_ADMIN_PROTECTED",
-                                    "message":"관리자 본인의 역할과 소속 변경, 정지 또는 비밀번호 초기화는 할 수 없습니다.","details":null}}
+                                    "message":"관리자 본인의 역할 및 소속 변경, 정지 및 비밀번호 초기화는 불가능합니다.","details":null}}
                                     """)
                     }
             )
@@ -524,6 +526,259 @@ public class UserController {
     ) {
         return CommonResponse.success(                              // 2. 공통 성공 응답 반환
                 userCommandService.update(employeeNumber, request)  // 1. 검증과 소속 확인 후 사용자 정보 수정
+        );
+    }
+
+    // 사용자 정지: POST /api/users/{employeeNumber}/suspend
+    @Operation(
+            summary = "사용자 정지",
+            description = """
+                    - ACTIVE ADMIN만 허용, 본문 없음
+                    - 계정을 SUSPENDED로 바꾸고 대상 사용자의 모든 세션 삭제, 강제 변경 의무는 유지
+                    - 이미 정지된 대상은 변경 없이 현재 상태 결과로 200
+                    - 정지 후 대상 사용자의 로그인은 AUTH_ACCOUNT_SUSPENDED, 기존 토큰의 재발급은 AUTH_REFRESH_TOKEN_INVALID
+                    """,
+            security = @SecurityRequirement(name = "bearerAuth")
+    )
+    @ApiResponse(
+            responseCode = "200",
+            description = "사용자 정지 성공 (처리 후 상태 결과)",
+            useReturnTypeSchema = true,
+            content = @Content(
+                    mediaType = "application/json",
+                    examples = @ExampleObject(value = """
+                            {"success":true,"data":{"employeeNumber":"BR002","status":"SUSPENDED","passwordChangeRequired":false},
+                            "error":null}
+                            """)
+            )
+    )
+    @ApiResponse(
+            responseCode = "400",
+            description = "USER_ADMIN_PROTECTED: ADMIN 계정의 정지",
+            content = @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CommonResponse.class),
+                    examples = @ExampleObject(value = """
+                            {"success":false,"data":null,"error":{"code":"USER_ADMIN_PROTECTED",
+                            "message":"관리자 본인의 역할 및 소속 변경, 정지 및 비밀번호 초기화는 불가능합니다.","details":null}}
+                            """)
+            )
+    )
+    @ApiResponse(
+            responseCode = "401",
+            description = "AUTH_ACCESS_TOKEN_INVALID: Access 토큰 누락 또는 오류",
+            headers = @Header(name = "WWW-Authenticate", schema = @Schema(type = "string", example = "Bearer")),
+            content = @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CommonResponse.class),
+                    examples = @ExampleObject(value = """
+                            {"success":false,"data":null,"error":{"code":"AUTH_ACCESS_TOKEN_INVALID",
+                            "message":"인증이 필요합니다. 다시 로그인해 주세요.","details":null}}
+                            """)
+            )
+    )
+    @ApiResponse(
+            responseCode = "403",
+            description = "AUTH_PASSWORD_CHANGE_REQUIRED: PENDING 계정, AUTH_ACCESS_DENIED: ADMIN 외 역할",
+            content = @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CommonResponse.class),
+                    examples = {
+                            @ExampleObject(name = "AUTH_PASSWORD_CHANGE_REQUIRED", value = """
+                                    {"success":false,"data":null,"error":{"code":"AUTH_PASSWORD_CHANGE_REQUIRED",
+                                    "message":"비밀번호를 변경한 후 이용해 주세요.","details":null}}
+                                    """),
+                            @ExampleObject(name = "AUTH_ACCESS_DENIED", value = """
+                                    {"success":false,"data":null,"error":{"code":"AUTH_ACCESS_DENIED","message":"접근 권한이 없습니다.",
+                                    "details":null}}
+                                    """)
+                    }
+            )
+    )
+    @ApiResponse(
+            responseCode = "404",
+            description = "USER_NOT_FOUND: 대상 사번 없음",
+            content = @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CommonResponse.class),
+                    examples = @ExampleObject(value = """
+                            {"success":false,"data":null,"error":{"code":"USER_NOT_FOUND","message":"사용자를 찾을 수 없습니다.",
+                            "details":null}}
+                            """)
+            )
+    )
+    @PostMapping("/{employeeNumber}/suspend")
+    public CommonResponse<UserStatusResponse> suspend(
+            @Parameter(description = "사번 (정지 대상)", required = true, example = "BR002")
+            @PathVariable String employeeNumber
+    ) {
+        return CommonResponse.success(                      // 2. 공통 성공 응답 반환
+                userCommandService.suspend(employeeNumber)  // 1. 정지와 전체 세션 삭제
+        );
+    }
+
+    // 사용자 정지 해제: POST /api/users/{employeeNumber}/resume
+    @Operation(
+            summary = "사용자 정지 해제",
+            description = """
+                    - ACTIVE ADMIN만 허용, 본문 없음
+                    - SUSPENDED이면 강제 변경 의무가 남았을 때 PENDING, 아니면 ACTIVE로 전환
+                    - 정지 상태가 아니면 변경 없이 현재 상태 결과로 200
+                    - 기존 세션 복구와 새 토큰 발급 없음, 대상 사용자는 다시 로그인
+                    """,
+            security = @SecurityRequirement(name = "bearerAuth")
+    )
+    @ApiResponse(
+            responseCode = "200",
+            description = "사용자 정지 해제 성공 (처리 후 상태 결과)",
+            useReturnTypeSchema = true,
+            content = @Content(
+                    mediaType = "application/json",
+                    examples = @ExampleObject(value = """
+                            {"success":true,"data":{"employeeNumber":"BR002","status":"ACTIVE","passwordChangeRequired":false},
+                            "error":null}
+                            """)
+            )
+    )
+    @ApiResponse(
+            responseCode = "401",
+            description = "AUTH_ACCESS_TOKEN_INVALID: Access 토큰 누락 또는 오류",
+            headers = @Header(name = "WWW-Authenticate", schema = @Schema(type = "string", example = "Bearer")),
+            content = @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CommonResponse.class),
+                    examples = @ExampleObject(value = """
+                            {"success":false,"data":null,"error":{"code":"AUTH_ACCESS_TOKEN_INVALID",
+                            "message":"인증이 필요합니다. 다시 로그인해 주세요.","details":null}}
+                            """)
+            )
+    )
+    @ApiResponse(
+            responseCode = "403",
+            description = "AUTH_PASSWORD_CHANGE_REQUIRED: PENDING 계정, AUTH_ACCESS_DENIED: ADMIN 외 역할",
+            content = @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CommonResponse.class),
+                    examples = {
+                            @ExampleObject(name = "AUTH_PASSWORD_CHANGE_REQUIRED", value = """
+                                    {"success":false,"data":null,"error":{"code":"AUTH_PASSWORD_CHANGE_REQUIRED",
+                                    "message":"비밀번호를 변경한 후 이용해 주세요.","details":null}}
+                                    """),
+                            @ExampleObject(name = "AUTH_ACCESS_DENIED", value = """
+                                    {"success":false,"data":null,"error":{"code":"AUTH_ACCESS_DENIED","message":"접근 권한이 없습니다.",
+                                    "details":null}}
+                                    """)
+                    }
+            )
+    )
+    @ApiResponse(
+            responseCode = "404",
+            description = "USER_NOT_FOUND: 대상 사번 없음",
+            content = @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CommonResponse.class),
+                    examples = @ExampleObject(value = """
+                            {"success":false,"data":null,"error":{"code":"USER_NOT_FOUND","message":"사용자를 찾을 수 없습니다.",
+                            "details":null}}
+                            """)
+            )
+    )
+    @PostMapping("/{employeeNumber}/resume")
+    public CommonResponse<UserStatusResponse> resume(
+            @Parameter(description = "사번 (정지 해제 대상)", required = true, example = "BR002")
+            @PathVariable String employeeNumber
+    ) {
+        return CommonResponse.success(                      // 2. 공통 성공 응답 반환
+                userCommandService.resume(employeeNumber)   // 1. 정지 상태일 때만 해제
+        );
+    }
+
+    // 사용자 비밀번호 초기화: POST /api/users/{employeeNumber}/password-reset
+    @Operation(
+            summary = "사용자 비밀번호 초기화",
+            description = """
+                    - ACTIVE ADMIN만 허용, 본문 없음
+                    - 새 임시 비밀번호를 자동 발급해 해시로 저장하고 대상 사용자의 모든 세션 삭제, 강제 변경 의무 true
+                    - SUSPENDED는 유지하고 그 외 계정은 PENDING으로 전환, 비밀번호 마지막 변경일은 유지
+                    - 임시 비밀번호 원문은 이 응답에서만 1회 반환 (Cache-Control: no-store)
+                    - 자동 재시도 금지, 응답을 받지 못해 다시 호출하면 새 임시 비밀번호 발급
+                    """,
+            security = @SecurityRequirement(name = "bearerAuth")
+    )
+    @ApiResponse(
+            responseCode = "200",
+            description = "사용자 비밀번호 초기화 성공 (초기화 결과와 임시 비밀번호)",
+            useReturnTypeSchema = true,
+            content = @Content(
+                    mediaType = "application/json",
+                    examples = @ExampleObject(value = """
+                            {"success":true,"data":{"employeeNumber":"BR002","status":"PENDING","passwordChangeRequired":true,
+                            "temporaryPassword":"Ab3dEf7hJk9m"},"error":null}
+                            """)
+            )
+    )
+    @ApiResponse(
+            responseCode = "400",
+            description = "USER_ADMIN_PROTECTED: ADMIN 계정의 비밀번호 초기화",
+            content = @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CommonResponse.class),
+                    examples = @ExampleObject(value = """
+                            {"success":false,"data":null,"error":{"code":"USER_ADMIN_PROTECTED",
+                            "message":"관리자 본인의 역할 및 소속 변경, 정지 및 비밀번호 초기화는 불가능합니다.","details":null}}
+                            """)
+            )
+    )
+    @ApiResponse(
+            responseCode = "401",
+            description = "AUTH_ACCESS_TOKEN_INVALID: Access 토큰 누락 또는 오류",
+            headers = @Header(name = "WWW-Authenticate", schema = @Schema(type = "string", example = "Bearer")),
+            content = @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CommonResponse.class),
+                    examples = @ExampleObject(value = """
+                            {"success":false,"data":null,"error":{"code":"AUTH_ACCESS_TOKEN_INVALID",
+                            "message":"인증이 필요합니다. 다시 로그인해 주세요.","details":null}}
+                            """)
+            )
+    )
+    @ApiResponse(
+            responseCode = "403",
+            description = "AUTH_PASSWORD_CHANGE_REQUIRED: PENDING 계정, AUTH_ACCESS_DENIED: ADMIN 외 역할",
+            content = @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CommonResponse.class),
+                    examples = {
+                            @ExampleObject(name = "AUTH_PASSWORD_CHANGE_REQUIRED", value = """
+                                    {"success":false,"data":null,"error":{"code":"AUTH_PASSWORD_CHANGE_REQUIRED",
+                                    "message":"비밀번호를 변경한 후 이용해 주세요.","details":null}}
+                                    """),
+                            @ExampleObject(name = "AUTH_ACCESS_DENIED", value = """
+                                    {"success":false,"data":null,"error":{"code":"AUTH_ACCESS_DENIED","message":"접근 권한이 없습니다.",
+                                    "details":null}}
+                                    """)
+                    }
+            )
+    )
+    @ApiResponse(
+            responseCode = "404",
+            description = "USER_NOT_FOUND: 대상 사번 없음",
+            content = @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CommonResponse.class),
+                    examples = @ExampleObject(value = """
+                            {"success":false,"data":null,"error":{"code":"USER_NOT_FOUND","message":"사용자를 찾을 수 없습니다.",
+                            "details":null}}
+                            """)
+            )
+    )
+    @PostMapping("/{employeeNumber}/password-reset")
+    public CommonResponse<UserPasswordResetResponse> resetPassword(
+            @Parameter(description = "사번 (비밀번호 초기화 대상)", required = true, example = "BR002")
+            @PathVariable String employeeNumber
+    ) {
+        return CommonResponse.success(                              // 2. 공통 성공 응답 반환
+                userCommandService.resetPassword(employeeNumber)    // 1. 임시 비밀번호 발급과 전체 세션 삭제
         );
     }
 }

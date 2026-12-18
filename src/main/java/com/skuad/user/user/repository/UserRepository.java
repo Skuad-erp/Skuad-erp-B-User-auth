@@ -17,7 +17,7 @@ public interface UserRepository extends JpaRepository<User, Long>, JpaSpecificat
     Optional<User> findByEmployeeNumber(String employeeNumber);
 
     // 사번으로 사용자 조회 및 락 획득 (행 잠금)
-    // 로그인/로그아웃/비밀번호 변경과 사용자 정보 수정 간 동시성 문제 방지
+    // 로그인/로그아웃/비밀번호 변경과 사용자 정보 수정, 정지/해제/비밀번호 초기화 간 동시성 문제 방지
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             SELECT u
