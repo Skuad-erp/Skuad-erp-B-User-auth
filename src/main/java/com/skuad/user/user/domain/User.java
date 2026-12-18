@@ -98,12 +98,25 @@ public class User {
         this.createdAt = createdAt;
     }
 
-    // 비밀번호와 상태 확인을 마친 로그인 시각 반영
+    // 비밀번호와 상태 확인을 마친 로그인 시각 반영 (Dirty Checking: JPA 변경 감지로 DB에 반영)
     public void recordLogin(Instant loggedInAt) {
         this.lastLoginAt = loggedInAt;
     }
 
-    // 비밀번호 해시와 변경 시각 갱신, 변경 의무 해제 및 PENDING의 ACTIVE 전환
+    // 이름/직급 변경 (Dirty Checking: JPA 변경 감지로 DB에 반영)
+    public void updateProfile(String name, String position) {
+        this.name = name;
+        this.position = position;
+    }
+
+    // 역할/소속 변경, 그 외 값은 유지 (Dirty Checking: JPA 변경 감지로 DB에 반영)
+    // 호출하는 쪽에서 역할과 소속 조합, 지점 활성 여부를 확인한 값을 전달해야 함
+    public void changeAffiliation(UserRole role, String tenancyCode) {
+        this.role = role;
+        this.tenancyCode = tenancyCode;
+    }
+
+    // 비밀번호 해시와 변경 시각 갱신, 변경 의무 해제 및 PENDING의 ACTIVE 전환 (Dirty Checking: JPA 변경 감지로 DB에 반영)
     public void changePassword(String passwordHash, Instant changedAt) {
         this.passwordHash = passwordHash;
         this.passwordChangedAt = changedAt;
@@ -112,6 +125,31 @@ public class User {
 
         if (this.status == UserStatus.PENDING) {
             this.status = UserStatus.ACTIVE;
+        }
+    }
+
+    // 계정 정지 상태(SUSPENDED)로 변경, 그 외 값은 유지 (Dirty Checking: JPA 변경 감지로 DB에 반영)
+    public void suspend() {
+        this.status = UserStatus.SUSPENDED;
+    }
+
+    // 정지 해제: 변경 의무가 남아 있으면 PENDING, 없으면 ACTIVE (Dirty Checking: JPA 변경 감지로 DB에 반영)
+    // 호출하는 쪽에서 정지 상태를 확인해야 함
+    public void resume() {
+        this.status =
+                this.passwordChangeRequired
+                ? UserStatus.PENDING
+                : UserStatus.ACTIVE;
+    }
+
+    // 임시 비밀번호 해시 저장과 변경 의무 설정: SUSPENDED는 유지, 그 외는 PENDING 전환 (Dirty Checking: JPA 변경 감지로 DB에 반영)
+    // 사용자가 직접 바꾼 시각이 아니므로 비밀번호 마지막 변경 시각은 유지
+    public void resetPassword(String passwordHash) {
+        this.passwordHash = passwordHash;
+        this.passwordChangeRequired = true;
+
+        if (this.status != UserStatus.SUSPENDED) {
+            this.status = UserStatus.PENDING;
         }
     }
 }

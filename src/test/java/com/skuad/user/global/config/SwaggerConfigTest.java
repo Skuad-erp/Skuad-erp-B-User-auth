@@ -16,6 +16,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasItems;
 import static org.hamcrest.Matchers.hasSize;
@@ -52,7 +53,8 @@ class SwaggerConfigTest {
                 .andExpect(jsonPath("$.paths['/oauth2/jwks'].get.security").doesNotExist())
                 .andExpect(jsonPath("$.tags[0].name").value("인증 (앱)"))
                 .andExpect(jsonPath("$.tags[1].name").value("인증 (웹)"))
-                .andExpect(jsonPath("$.tags[2].name").value("공개키"))
+                .andExpect(jsonPath("$.tags[2].name").value("사용자 관리"))
+                .andExpect(jsonPath("$.tags[3].name").value("공개키"))
                 .andExpect(jsonPath("$.security").doesNotExist())
                 .andExpect(jsonPath("$.success").doesNotExist());
     }
@@ -227,6 +229,76 @@ class SwaggerConfigTest {
                 .andExpect(jsonPath(schema + ".properties.refreshToken").doesNotExist())
                 .andExpect(jsonPath(schema + ".properties.refreshTokenExpiresAt").exists())
                 .andExpect(jsonPath(schema + ".required", not(hasItem("refreshToken"))));
+    }
+
+    // 사용자 조회 입력의 기본값, 허용값과 상세 응답의 null 및 필수 필드 검증
+    @Test
+    @DisplayName("사용자 조회 API의 입력과 응답 명세")
+    void 사용자_조회_API의_입력과_응답_명세() throws Exception {
+        String list = "$.paths['/api/users'].get";
+        String detail = "$.components.schemas.UserDetailResponse";
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/users/me'].get.security[0].bearerAuth").isArray())
+                .andExpect(jsonPath("$.paths['/api/users/{employeeNumber}'].get.responses['404']").exists())
+                .andExpect(jsonPath(list + ".security[0].bearerAuth").isArray())
+                .andExpect(jsonPath(list + ".responses['400'].content['application/json'].examples.REQUEST_INVALID_FORMAT").exists())
+                .andExpect(jsonPath(list + ".parameters[?(@.name == 'page')].schema.default").value(contains(1)))
+                .andExpect(jsonPath(list + ".parameters[?(@.name == 'size')].schema.default").value(contains(20)))
+                .andExpect(jsonPath(list + ".parameters[?(@.name == 'sort')].schema.default").value(contains("employeeNumber")))
+                .andExpect(jsonPath(list + ".parameters[?(@.name == 'role')].schema.enum").exists())
+                .andExpect(jsonPath(list + ".parameters[?(@.name == 'sizeAllowed')]").isEmpty())
+                .andExpect(jsonPath(detail + ".required").value(hasItems("position", "lastLoginAt", "passwordChangedAt")))
+                .andExpect(jsonPath(detail + ".properties.position.type").value(hasItems("string", "null")))
+                .andExpect(jsonPath(detail + ".properties.createdAt.format").value("date"))
+                .andExpect(jsonPath(detail + ".properties.passwordHash").doesNotExist());
+    }
+
+    // 사용자 정보 수정의 Bearer 인증, 오류 예시와 Optional 필드의 일반 타입 및 null 허용 여부 검증
+    @Test
+    @DisplayName("사용자 정보 수정의 요청과 응답 명세")
+    void 사용자_정보_수정의_요청과_응답_명세() throws Exception {
+        String patch = "$.paths['/api/users/{employeeNumber}'].patch";
+        String request = "$.components.schemas.UserUpdateRequest";
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(patch + ".security[0].bearerAuth").isArray())
+                .andExpect(jsonPath(patch + ".responses['400'].content['application/json'].examples.USER_ADMIN_PROTECTED").exists())
+                .andExpect(jsonPath(patch + ".responses['400'].content['application/json'].examples.REQUEST_INVALID_FORMAT").exists())
+                .andExpect(jsonPath(patch + ".responses['404']").exists())
+                .andExpect(jsonPath(patch + ".responses['503']").exists())
+                .andExpect(jsonPath(request + ".required").doesNotExist())
+                .andExpect(jsonPath(request + ".properties.name.type").value("string"))
+                .andExpect(jsonPath(request + ".properties.position.type").value(hasItems("string", "null")))
+                .andExpect(jsonPath(request + ".properties.role.enum").value(hasItems("HQ_STAFF", "BRANCH_STAFF")))
+                .andExpect(jsonPath(request + ".properties.tenancyCode.maxLength").value(20))
+                .andExpect(jsonPath(request + ".properties.employeeNumber").doesNotExist())
+                .andExpect(jsonPath(request + ".properties.present").doesNotExist());
+    }
+
+    // 정지/해제/비밀번호 초기화의 Bearer 인증, 본문 없는 요청, ADMIN 보호 예시와 초기화 응답의 임시 비밀번호 검증
+    @Test
+    @DisplayName("사용자 정지, 해제와 비밀번호 초기화 명세")
+    void 사용자_정지_해제와_비밀번호_초기화_명세() throws Exception {
+        String suspend = "$.paths['/api/users/{employeeNumber}/suspend'].post";
+        String resume = "$.paths['/api/users/{employeeNumber}/resume'].post";
+        String reset = "$.paths['/api/users/{employeeNumber}/password-reset'].post";
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(suspend + ".security[0].bearerAuth").isArray())
+                .andExpect(jsonPath(resume + ".security[0].bearerAuth").isArray())
+                .andExpect(jsonPath(reset + ".security[0].bearerAuth").isArray())
+                .andExpect(jsonPath(suspend + ".requestBody").doesNotExist())
+                .andExpect(jsonPath(resume + ".requestBody").doesNotExist())
+                .andExpect(jsonPath(reset + ".requestBody").doesNotExist())
+                .andExpect(jsonPath(suspend + ".responses['400'].description").value(containsString("USER_ADMIN_PROTECTED")))
+                .andExpect(jsonPath(reset + ".responses['400'].description").value(containsString("USER_ADMIN_PROTECTED")))
+                .andExpect(jsonPath(resume + ".responses['400']").doesNotExist())
+                .andExpect(jsonPath(resume + ".responses['404']").exists())
+                .andExpect(jsonPath("$.components.schemas.UserStatusResponse.required")
+                        .value(hasItems("employeeNumber", "status", "passwordChangeRequired")))
+                .andExpect(jsonPath("$.components.schemas.UserPasswordResetResponse.required")
+                        .value(hasItem("temporaryPassword")));
     }
 
     // 정렬 기준에 없는 테스트용 태그 사이의 기존 순서 유지 확인

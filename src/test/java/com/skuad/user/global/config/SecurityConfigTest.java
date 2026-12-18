@@ -212,6 +212,29 @@ class SecurityConfigTest {
                 .andExpect(status().isOk());
     }
 
+    // 사용자 관리 경로도 실제 서명 토큰의 역할과 PENDING 제한 적용
+    @Test
+    @DisplayName("사용자 목록의 실제 Access 토큰 권한 구분")
+    void 사용자_목록의_실제_Access_토큰_권한_구분() throws Exception {
+        mockMvc.perform(get("/api/users").header(
+                        HttpHeaders.AUTHORIZATION,
+                        "Bearer " + accessToken(UserRole.ADMIN, UserStatus.ACTIVE)
+                ))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/users").header(
+                        HttpHeaders.AUTHORIZATION,
+                        "Bearer " + accessToken(UserRole.HQ_MANAGER, UserStatus.ACTIVE)
+                ))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("AUTH_ACCESS_DENIED"));
+        mockMvc.perform(get("/api/users").header(
+                        HttpHeaders.AUTHORIZATION,
+                        "Bearer " + accessToken(UserRole.ADMIN, UserStatus.PENDING)
+                ))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("AUTH_PASSWORD_CHANGE_REQUIRED"));
+    }
+
     // 이전 인증 경로는 공개 대상에서 제외되어 토큰 없이는 401, 유효한 토큰으로는 API 없음 404
     @Test
     @DisplayName("이전 인증 경로의 미인증 401과 인증 404")

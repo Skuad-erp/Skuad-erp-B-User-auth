@@ -19,10 +19,10 @@ public record CommonResponse<T>(
         @Schema(description = "요청 성공 여부")
         boolean success,
 
-        @Schema(description = "성공 데이터, 실패하거나 반환 데이터가 없으면 null")
+        @Schema(description = "응답 데이터 (실패하거나 반환 데이터가 없으면 null)")
         T data,
 
-        @Schema(description = "오류 정보, 성공하면 null")
+        @Schema(description = "오류 정보 (성공하면 null)")
         ErrorResponse error
 ) {
 

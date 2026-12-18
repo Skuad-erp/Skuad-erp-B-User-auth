@@ -16,12 +16,13 @@
 | `DB_URL` | `jdbc:postgresql://skuad-user-db:5432/skuad_user` |
 | `DB_USERNAME` | `postgres` |
 | `DB_PASSWORD` | 아래 DB 컨테이너의 `YOUR_DB_PASSWORD`와 같은 비밀번호 |
-| `SEED_USER_ENABLED` | 초기 사용자 계정 자동 생성 여부. `true` 시 생성, `false` 시 생략(기본값) |
+| `SEED_USER_ENABLED` | 초기 사용자 계정 자동 생성 여부. `true` 시 생성(현재 설정), `false` 시 생략(기본값) |
 | `SEED_USER_PASSWORD` | 신규 초기 계정 생성 시 필수. 8~64자, 영문과 숫자 각각 1자 이상, UTF-8 72바이트 이하 |
 | `AUTH_ISSUER_URI` | `http://user-auth:8080`, 토큰 발급과 검증에 공통 적용 |
 | `AUTH_PRIVATE_KEY` | 2048비트 이상 RSA 개인키, PKCS#8 DER 형식의 Base64 인코딩 값 |
 | `*_CLIENT_SECRET` | 서비스별 client 비밀값, 5개 모두 필수 ([.env.example](.env.example) 참고) |
-| `AUTH_REFRESH_COOKIE_SECURE` | 웹 Refresh 쿠키의 Secure 속성. `true`(기본값), HTTPS 적용 전 HTTP 개발 서버에서만 `false`(테스트 계정만 사용) |
+| `INVENTORY_BASE_URL` | Inventory 내부 API 주소 (기본값은 통합 Compose의 `http://inventory:8080`) |
+| `AUTH_REFRESH_COOKIE_SECURE` | 웹 Refresh 쿠키의 Secure 속성. HTTPS 적용 전 HTTP 개발 서버에서만 `false` |
 
 - 초기 계정: ADMIN 포함 8명, `ACTIVE`, 비밀번호 변경 의무 없음
 - 재실행: 기존 계정 정보 유지, 누락 계정만 생성
@@ -93,6 +94,7 @@ docker run --rm --network skuad-user-local --env-file .env -p 127.0.0.1:18081:80
 - 기동 확인: [헬스 체크](http://localhost:18081/actuator/health)의 HTTP 200과 `status: "UP"`
 - API 문서: [Swagger](http://localhost:18081/swagger-ui.html)
 - 로그 확인: 실행 터미널
+- Inventory 연동: 단독 실행에서는 Inventory에 연결되지 않아 지점 사용자 등록과 지점 소속 변경은 503 (그 외 정상 동작), 연동은 Infra 통합 Compose에서 확인
 - 애플리케이션 종료: `Ctrl+C`, 종료 후 애플리케이션 컨테이너 자동 제거
 - DB 종료: `docker stop skuad-user-db`, 볼륨에 데이터 유지
 

@@ -15,13 +15,13 @@ import io.swagger.v3.oas.annotations.media.Schema;
 // details: 필드별 검증 오류 등 추가 정보, 미제공 시 null
 @Schema(requiredProperties = {"code", "message", "details"})
 public record ErrorResponse(
-        @Schema(description = "오류 유형 식별 코드", example = "VALIDATION_ERROR")
+        @Schema(description = "오류 코드 (오류 유형 구분)", example = "VALIDATION_ERROR")
         String code,
 
-        @Schema(description = "사용자에게 표시할 오류 메시지")
+        @Schema(description = "오류 메시지 (사용자 표시용)")
         String message,
 
-        @Schema(description = "필드별 오류 등 추가 정보, 없으면 null")
+        @Schema(description = "추가 정보 (필드별 오류 등, 없으면 null)")
         Object details
 ) {
 

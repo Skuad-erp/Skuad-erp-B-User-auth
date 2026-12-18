@@ -50,6 +50,10 @@ app:
     procurement: ${PROCUREMENT_CLIENT_SECRET}
     sales: ${SALES_CLIENT_SECRET}
 
+  # Inventory 내부 API 호출 대상 주소 (사용자 등록의 지점 소속 확인)
+  inventory:
+    base-url: ${INVENTORY_BASE_URL:http://inventory:8080}
+
   # 초기 사용자 계정 생성 설정
   initial-users:
     # 자동 생성 여부 (기본값 false)
