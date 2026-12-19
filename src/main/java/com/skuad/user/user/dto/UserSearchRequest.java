@@ -49,12 +49,12 @@ public class UserSearchRequest {
     @Schema(description = "페이지 크기", defaultValue = "20", allowableValues = {"10", "20", "50"})
     private Integer size = 20;
 
-    // 정렬 항목: 저장된 값 기준 정렬 (역할과 상태는 코드 문자열 순, 같은 값은 사번 오름차순)
+    // 정렬 항목: 저장된 값 기준 정렬 (역할과 상태는 코드 문자열 순, 로그인 이력 없는 계정은 가장 오래된 값으로 취급, 같은 값은 사번 오름차순)
     @NotNull(message = "정렬 항목을 입력해 주세요.")
-    @Pattern(regexp = "employeeNumber|name|tenancyCode|role|status|createdAt", message = "정렬 항목이 올바르지 않습니다.")
+    @Pattern(regexp = "employeeNumber|name|tenancyCode|role|status|lastLoginAt", message = "정렬 항목이 올바르지 않습니다.")
     @Schema(
             description = "정렬 항목", defaultValue = "employeeNumber",
-            allowableValues = {"employeeNumber", "name", "tenancyCode", "role", "status", "createdAt"}
+            allowableValues = {"employeeNumber", "name", "tenancyCode", "role", "status", "lastLoginAt"}
     )
     private String sort = "employeeNumber";
 

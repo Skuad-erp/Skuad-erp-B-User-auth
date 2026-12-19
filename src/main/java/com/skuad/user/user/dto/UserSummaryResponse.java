@@ -9,7 +9,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 // 사용자 목록 항목 응답 (목록 화면에 표시할 사용자 한 명의 요약 정보)
 @JsonInclude(JsonInclude.Include.ALWAYS)
 @Schema(requiredProperties = {
-        "employeeNumber", "name", "tenancyCode", "role", "status", "createdAt"
+        "employeeNumber", "name", "tenancyCode", "role", "status", "lastLoginAt"
 })
 public record UserSummaryResponse(
         // 사번
@@ -32,9 +32,12 @@ public record UserSummaryResponse(
         @Schema(description = "계정 상태")
         UserStatus status,
 
-        // 등록일 (서울 기준)
-        @Schema(description = "등록일 (서울 기준)", example = "2026-12-16", format = "date")
-        String createdAt
+        // 마지막 로그인 일시 (서울 기준, 로그인 이력 없으면 null)
+        @Schema(
+                description = "마지막 로그인 일시 (서울 기준, 로그인 이력 없으면 null)",
+                example = "2026-12-16 09:30", types = {"string", "null"}
+        )
+        String lastLoginAt
 ) {
     // 사용자 엔티티를 목록 항목 응답으로 변환 (비밀번호 해시와 DB 내부 식별자 제외)
     public static UserSummaryResponse from(User user) {
@@ -44,7 +47,7 @@ public record UserSummaryResponse(
                 user.getTenancyCode(),
                 user.getRole(),
                 user.getStatus(),
-                UserDetailResponse.formatDate(user.getCreatedAt())
+                UserDetailResponse.formatDateTime(user.getLastLoginAt())
         );
     }
 }

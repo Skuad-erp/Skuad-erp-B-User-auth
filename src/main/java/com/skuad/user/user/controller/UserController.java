@@ -130,6 +130,7 @@ public class UserController {
                     - ACTIVE ADMIN만 허용
                     - 검색어는 이름 또는 사번의 부분 일치, 필터끼리는 AND 적용
                     - 기본 사번 오름차순, 다른 정렬의 동일 값에는 사번 오름차순 적용
+                    - 마지막 로그인 정렬은 로그인 이력 없는 계정을 asc에서 맨 앞, desc에서 맨 뒤에 배치
                     - 범위 밖 페이지는 빈 items와 실제 totalCount, totalPages 반환
                     """,
             security = @SecurityRequirement(name = "bearerAuth")
@@ -142,7 +143,7 @@ public class UserController {
                     mediaType = "application/json",
                     examples = @ExampleObject(value = """
                             {"success":true,"data":{"items":[{"employeeNumber":"BR002","name":"정민수",
-                            "tenancyCode":"WH-BR-001","role":"BRANCH_STAFF","status":"ACTIVE","createdAt":"2026-12-16"}],
+                            "tenancyCode":"WH-BR-001","role":"BRANCH_STAFF","status":"ACTIVE","lastLoginAt":"2026-12-16 09:30"}],
                             "totalCount":1,"totalPages":1},"error":null}
                             """)
             )

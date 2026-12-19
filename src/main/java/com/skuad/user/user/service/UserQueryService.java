@@ -45,7 +45,12 @@ public class UserQueryService {
 
     // 사용자 목록 페이지 조회 (검색/필터/정렬 적용, 마지막 페이지를 넘는 요청은 빈 목록과 실제 전체 건수 반환)
     public ListResponse<UserSummaryResponse> search(UserSearchRequest request) {
-        Sort sort = Sort.by(Sort.Direction.fromString(request.getDirection()), request.getSort());
+        Sort.Order order = new Sort.Order(Sort.Direction.fromString(request.getDirection()), request.getSort());
+        // 로그인 이력 없는 계정은 가장 오래된 접속으로 취급. 오래된 순에서 맨 앞, 최근 순에서 맨 뒤
+        if ("lastLoginAt".equals(request.getSort())) {
+            order = order.isAscending() ? order.nullsFirst() : order.nullsLast();
+        }
+        Sort sort = Sort.by(order);
         if (!"employeeNumber".equals(request.getSort())) {
             sort = sort.and(Sort.by("employeeNumber"));
         }
