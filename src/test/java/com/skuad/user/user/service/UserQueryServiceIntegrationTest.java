@@ -88,6 +88,28 @@ class UserQueryServiceIntegrationTest {
         assertThat(userQueryService.search(request).items().get(0).employeeNumber()).isEqualTo("BR91612");
     }
 
+    // 로그인 이력 없는 계정은 가장 오래된 접속으로 취급하고 같은 값은 사번 오름차순
+    @Test
+    @DisplayName("마지막 로그인 정렬의 이력 없는 계정 위치와 목록 일시 형식")
+    void 마지막_로그인_정렬의_이력_없는_계정_위치와_목록_일시_형식() {
+        save("BR92001", "로그인최근", UserRole.BRANCH_STAFF, UserStatus.ACTIVE)
+                .recordLogin(Instant.parse("2026-12-19T00:30:00Z"));
+        save("BR92002", "로그인과거", UserRole.BRANCH_STAFF, UserStatus.ACTIVE)
+                .recordLogin(Instant.parse("2026-10-01T01:00:00Z"));
+        save("BR92004", "미로그인", UserRole.BRANCH_STAFF, UserStatus.PENDING);
+        save("BR92003", "미로그인", UserRole.BRANCH_STAFF, UserStatus.PENDING);
+        userRepository.flush();
+        UserSearchRequest request = request();
+        request.setSort("lastLoginAt");
+        var ascending = userQueryService.search(request).items();
+        assertThat(ascending).extracting("employeeNumber").containsExactly("BR92003", "BR92004", "BR92002", "BR92001");
+        assertThat(ascending.get(0).lastLoginAt()).isNull();
+        assertThat(ascending.get(3).lastLoginAt()).isEqualTo("2026-12-19 09:30");
+        request.setDirection("desc");
+        assertThat(userQueryService.search(request).items()).extracting("employeeNumber")
+                .containsExactly("BR92001", "BR92002", "BR92003", "BR92004");
+    }
+
     // 부분 일치 검색에서 SQL 와일드카드를 검색어 원문으로 처리
     @Test
     @DisplayName("와일드카드 검색어의 문자 그대로 부분 일치와 빈 결과")

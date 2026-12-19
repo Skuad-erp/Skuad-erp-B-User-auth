@@ -237,6 +237,7 @@ class SwaggerConfigTest {
     void 사용자_조회_API의_입력과_응답_명세() throws Exception {
         String list = "$.paths['/api/users'].get";
         String detail = "$.components.schemas.UserDetailResponse";
+        String summary = "$.components.schemas.UserSummaryResponse";
         mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.paths['/api/users/me'].get.security[0].bearerAuth").isArray())
@@ -251,7 +252,11 @@ class SwaggerConfigTest {
                 .andExpect(jsonPath(detail + ".required").value(hasItems("position", "lastLoginAt", "passwordChangedAt")))
                 .andExpect(jsonPath(detail + ".properties.position.type").value(hasItems("string", "null")))
                 .andExpect(jsonPath(detail + ".properties.createdAt.format").value("date"))
-                .andExpect(jsonPath(detail + ".properties.passwordHash").doesNotExist());
+                .andExpect(jsonPath(detail + ".properties.passwordHash").doesNotExist())
+                .andExpect(jsonPath(list + ".parameters[?(@.name == 'sort')].schema.enum[*]").value(hasItems("lastLoginAt")))
+                .andExpect(jsonPath(summary + ".required").value(hasItems("lastLoginAt")))
+                .andExpect(jsonPath(summary + ".properties.lastLoginAt.type").value(hasItems("string", "null")))
+                .andExpect(jsonPath(summary + ".properties.createdAt").doesNotExist());
     }
 
     // 사용자 정보 수정의 Bearer 인증, 오류 예시와 Optional 필드의 일반 타입 및 null 허용 여부 검증

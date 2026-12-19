@@ -88,14 +88,19 @@ public record UserDetailResponse(
                 user.getTenancyCode(),
                 user.getStatus(),
                 formatDate(user.getCreatedAt()),
-                user.getLastLoginAt() == null ? null : DATE_TIME.format(user.getLastLoginAt()),
+                formatDateTime(user.getLastLoginAt()),
                 formatDate(user.getPasswordChangedAt()),
                 user.isPasswordChangeRequired()
         );
     }
 
-    // 날짜 문자열 변환 (서울 기준 yyyy-MM-dd, 값이 없으면 null, 사용자 상세/목록 조회 응답에 공통 적용)
-    static String formatDate(Instant value) {
+    // 날짜 문자열 변환 (서울 기준 yyyy-MM-dd, 값이 없으면 null, 등록일과 비밀번호 마지막 변경일에 사용)
+    private static String formatDate(Instant value) {
         return value == null ? null : DATE.format(value);
+    }
+
+    // 일시 문자열 변환 (서울 기준 yyyy-MM-dd HH:mm, 값이 없으면 null, 사용자 상세/목록 조회 응답에 공통 적용)
+    static String formatDateTime(Instant value) {
+        return value == null ? null : DATE_TIME.format(value);
     }
 }

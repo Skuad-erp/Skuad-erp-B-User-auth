@@ -139,7 +139,7 @@ class UserControllerTest {
     @ParameterizedTest
     @CsvSource({
             "size,15,VALIDATION_ERROR", "page,0,VALIDATION_ERROR",
-            "sort,foo,VALIDATION_ERROR", "role,ALL,VALIDATION_ERROR",
+            "sort,foo,VALIDATION_ERROR", "sort,createdAt,VALIDATION_ERROR", "role,ALL,VALIDATION_ERROR",
             "status,ALL,VALIDATION_ERROR", "direction,ASC,VALIDATION_ERROR",
             "page,abc,REQUEST_INVALID_FORMAT", "size,abc,REQUEST_INVALID_FORMAT",
             "page,2147483648,REQUEST_INVALID_FORMAT"
